@@ -2,8 +2,6 @@ package com.chessvision.overlay
 
 import android.app.Activity
 import android.app.Notification
-import android.os.Handler
-import android.os.Looper
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
@@ -19,7 +17,10 @@ import android.media.ImageReader
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.os.Build
+import android.os.Handler
+import android.os.HandlerThread
 import android.os.IBinder
+import android.os.Looper
 import android.util.DisplayMetrics
 import android.view.Gravity
 import android.view.LayoutInflater
@@ -49,6 +50,11 @@ class ChessOverlayService : Service() {
     private var mediaProjection: MediaProjection? = null
     private var virtualDisplay: VirtualDisplay? = null
     private var imageReader: ImageReader? = null
+    private var captureThread: HandlerThread? = null
+    private var captureHandler: Handler? = null
+
+    private val frameLock = Any()
+    private var latestFullScreen: Bitmap? = null
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var scanJob: Job? = null
@@ -100,12 +106,13 @@ class ChessOverlayService : Service() {
             try {
                 setupMediaProjection(resultCode, resultData)
             } catch (e: Exception) {
+                arrowOverlay.evalText = "Capture err"
                 Toast.makeText(this, "Capture error: ${e.message}", Toast.LENGTH_LONG).show()
             }
             serviceScope.launch {
                 val ok = stockfish.start()
                 withContext(Dispatchers.Main) {
-                    if (!ok) Toast.makeText(this@ChessOverlayService, "Stockfish binary missing (see README).", Toast.LENGTH_LONG).show()
+                    arrowOverlay.evalText = if (ok) "SF19 Ready - Align & Calib" else "SF Binary Error"
                 }
             }
         } else {
@@ -139,15 +146,68 @@ class ChessOverlayService : Service() {
         val pm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
         val projection = pm.getMediaProjection(resultCode, data) ?: return
         mediaProjection = projection
+
+        val mainHandler = Handler(Looper.getMainLooper())
         projection.registerCallback(object : MediaProjection.Callback() {
             override fun onStop() { stopSelf() }
-        }, Handler(Looper.getMainLooper()))
+        }, mainHandler)
 
-        imageReader = ImageReader.newInstance(screenW, screenH, PixelFormat.RGBA_8888, 2)
+        captureThread = HandlerThread("ScreenCaptureThread").apply { start() }
+        captureHandler = Handler(captureThread!!.looper)
+
+        imageReader = ImageReader.newInstance(screenW, screenH, PixelFormat.RGBA_8888, 2).apply {
+            setOnImageAvailableListener({ reader ->
+                val img = try { reader.acquireLatestImage() } catch (_: Exception) { null } ?: return@setOnImageAvailableListener
+                try {
+                    val plane = img.planes[0]
+                    val pixelStride = plane.pixelStride
+                    val rowPadding = plane.rowStride - pixelStride * screenW
+                    val raw = Bitmap.createBitmap(
+                        screenW + rowPadding / pixelStride,
+                        screenH,
+                        Bitmap.Config.ARGB_8888
+                    )
+                    raw.copyPixelsFromBuffer(plane.buffer)
+                    val clean = if (raw.width > screenW) {
+                        val cropped = Bitmap.createBitmap(raw, 0, 0, screenW, screenH)
+                        raw.recycle()
+                        cropped
+                    } else {
+                        raw
+                    }
+                    synchronized(frameLock) {
+                        latestFullScreen?.recycle()
+                        latestFullScreen = clean
+                    }
+                } catch (_: Exception) {
+                } finally {
+                    img.close()
+                }
+            }, captureHandler)
+        }
+
         virtualDisplay = projection.createVirtualDisplay(
             "ChessVisionCapture", screenW, screenH, screenDpi,
-            DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, imageReader!!.surface, null, null
+            DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, imageReader!!.surface, null, captureHandler
         )
+    }
+
+    private fun fullScreenOverlayParams(touchable: Boolean): WindowManager.LayoutParams {
+        val baseFlags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+            WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+        val flags = if (touchable) baseFlags else (baseFlags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE)
+        return WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            flags,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
     }
 
     private fun setupOverlays() {
@@ -155,16 +215,7 @@ class ChessOverlayService : Service() {
             this.boardRect = RectF(this@ChessOverlayService.boardRect)
             this.whiteOnBottom = this@ChessOverlayService.whiteOnBottom
         }
-        val arrowParams = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-            PixelFormat.TRANSLUCENT
-        )
-        windowManager.addView(arrowOverlay, arrowParams)
+        windowManager.addView(arrowOverlay, fullScreenOverlayParams(touchable = false))
 
         hudView = LayoutInflater.from(this).inflate(R.layout.layout_floating_hud, null)
         val hudParams = WindowManager.LayoutParams(
@@ -206,12 +257,17 @@ class ChessOverlayService : Service() {
 
         btnCalibrate.setOnClickListener {
             serviceScope.launch {
-                val bmp = captureBoardBitmap() ?: return@launch
+                val bmp = captureBoardBitmap()
+                if (bmp == null) {
+                    withContext(Dispatchers.Main) {
+                        arrowOverlay.evalText = "No frame yet - move screen"
+                    }
+                    return@launch
+                }
                 val ok = detector.calibrateFromStartPosition(bmp, whiteOnBottom)
                 bmp.recycle()
                 withContext(Dispatchers.Main) {
-                    arrowOverlay.evalText = if (ok) "Calibrated" else "Calib Failed"
-                    Toast.makeText(this@ChessOverlayService, if (ok) "Board theme calibrated!" else "Calibration failed.", Toast.LENGTH_SHORT).show()
+                    arrowOverlay.evalText = if (ok) "Calibrated! Tap Auto" else "Calib Failed"
                 }
             }
         }
@@ -219,7 +275,16 @@ class ChessOverlayService : Service() {
         btnAuto.setOnClickListener {
             autoEnabled = !autoEnabled
             btnAuto.text = if (autoEnabled) "Auto: ON" else "Auto: OFF"
-            if (autoEnabled) startScanLoop() else scanJob?.cancel()
+            if (autoEnabled) {
+                if (!detector.isCalibrated) {
+                    arrowOverlay.evalText = "Tap Calib on start board first"
+                } else {
+                    arrowOverlay.evalText = "Watching board..."
+                    startScanLoop()
+                }
+            } else {
+                scanJob?.cancel()
+            }
         }
 
         btnSide.setOnClickListener {
@@ -236,15 +301,8 @@ class ChessOverlayService : Service() {
             boardRect = updated
             arrowOverlay.boardRect = RectF(updated)
         }
-        val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-            PixelFormat.TRANSLUCENT
-        )
         calibrationView = box
-        windowManager.addView(box, params)
+        windowManager.addView(box, fullScreenOverlayParams(touchable = true))
         windowManager.removeView(hudView)
         windowManager.addView(hudView, hudView.layoutParams)
     }
@@ -269,6 +327,8 @@ class ChessOverlayService : Service() {
                                 if (result != null) {
                                     arrowOverlay.bestMoveUci = result.bestMove
                                     arrowOverlay.evalText = "${result.bestMove} (${result.formatEval()})"
+                                } else {
+                                    arrowOverlay.evalText = "SF returned no move"
                                 }
                             }
                         }
@@ -280,21 +340,20 @@ class ChessOverlayService : Service() {
     }
 
     private fun captureBoardBitmap(): Bitmap? {
-        val image = imageReader?.acquireLatestImage() ?: return null
-        return try {
-            val plane = image.planes[0]
-            val pixelStride = plane.pixelStride
-            val rowPadding = plane.rowStride - pixelStride * screenW
-            val full = Bitmap.createBitmap(screenW + rowPadding / pixelStride, screenH, Bitmap.Config.ARGB_8888)
-            full.copyPixelsFromBuffer(plane.buffer)
-            val left = boardRect.left.toInt().coerceIn(0, screenW - 8)
-            val top = boardRect.top.toInt().coerceIn(0, screenH - 8)
-            val w = boardRect.width().toInt().coerceIn(8, screenW - left)
-            val h = boardRect.height().toInt().coerceIn(8, screenH - top)
-            val cropped = Bitmap.createBitmap(full, left, top, w, h)
-            full.recycle()
-            cropped
-        } catch (_: Exception) { null } finally { image.close() }
+        val loc = IntArray(2)
+        arrowOverlay.getLocationOnScreen(loc)
+        val offsetX = loc[0]
+        val offsetY = loc[1]
+
+        return synchronized(frameLock) {
+            val full = latestFullScreen ?: return@synchronized null
+            if (full.isRecycled) return@synchronized null
+            val left = (boardRect.left.toInt() + offsetX).coerceIn(0, full.width - 8)
+            val top = (boardRect.top.toInt() + offsetY).coerceIn(0, full.height - 8)
+            val w = boardRect.width().toInt().coerceIn(8, full.width - left)
+            val h = boardRect.height().toInt().coerceIn(8, full.height - top)
+            Bitmap.createBitmap(full, left, top, w, h)
+        }
     }
 
     override fun onDestroy() {
@@ -302,10 +361,15 @@ class ChessOverlayService : Service() {
         serviceScope.cancel()
         stockfish.stop()
         hideCalibrationBox()
+        synchronized(frameLock) {
+            latestFullScreen?.recycle()
+            latestFullScreen = null
+        }
         runCatching { windowManager.removeView(arrowOverlay) }
         runCatching { windowManager.removeView(hudView) }
         virtualDisplay?.release()
         imageReader?.close()
+        captureThread?.quitSafely()
         mediaProjection?.stop()
         super.onDestroy()
     }
