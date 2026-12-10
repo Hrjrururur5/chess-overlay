@@ -41,8 +41,8 @@ class BoardDetector {
     private var sideToMove: Char = 'w'
 
     /**
-     * Automatically locates a square 8x8 chessboard on the full screen by scoring
-     * internal 8x8 gridline contrast across candidate centered square regions.
+     * Locates a real 8x8 chessboard by checking that >= 54 of 64 squares strictly alternate
+     * light/dark at their corners, then refining to the exact grid boundaries.
      */
     fun autoDetectBoardRect(fullScreen: Bitmap): RectF? {
         val scale = 4
@@ -64,101 +64,107 @@ class BoardDetector {
         var bestTop = 0
         var bestSize = 0
 
-        // Test board widths from 84% to 100% of screen width (centered)
-        val minSize = (sw * 0.84f).toInt()
+        val minSize = (sw * 0.78f).toInt()
         val maxSize = sw
         var size = maxSize
         while (size >= minSize) {
             val left = (sw - size) / 2
-            val yMin = (sh * 0.08f).toInt()
-            val yMax = (sh - size - (sh * 0.04f).toInt()).coerceAtLeast(yMin + 1)
-            val sq = size / 8f
+            val yMin = (sh * 0.06f).toInt()
+            val yMax = (sh - size - (sh * 0.03f).toInt()).coerceAtLeast(yMin + 1)
 
             var top = yMin
             while (top <= yMax) {
-                val score = scoreGrid(luma, sw, left, top, size, sq)
+                val score = scoreCheckerboard(luma, sw, sh, left, top, size)
                 if (score > bestScore) {
                     bestScore = score
                     bestLeft = left
                     bestTop = top
                     bestSize = size
                 }
-                top += 2
+                top += 3
             }
             size -= 4
         }
 
-        // Require a clear checkerboard grid signal
-        if (bestScore < 14f || bestSize <= 0) return null
+        if (bestScore <= 0f || bestSize <= 0) return null
 
-        // Fine-tune top by +/- 3px at downscaled resolution
-        val sq = bestSize / 8f
-        var refinedTop = bestTop
-        var refinedScore = bestScore
-        for (t in (bestTop - 3).coerceAtLeast(0)..(bestTop + 3).coerceAtMost(sh - bestSize - 1)) {
-            val sc = scoreGrid(luma, sw, bestLeft, t, bestSize, sq)
-            if (sc > refinedScore) {
-                refinedScore = sc
-                refinedTop = t
+        // Fine-tune size and top around the winner
+        var refTop = bestTop
+        var refSize = bestSize
+        var refLeft = bestLeft
+        var refScore = bestScore
+        for (ds in -3..3) {
+            val s = (bestSize + ds).coerceIn(minSize, maxSize)
+            val l = (sw - s) / 2
+            for (dt in -4..4) {
+                val t = (bestTop + dt).coerceIn(0, sh - s - 1)
+                val sc = scoreCheckerboard(luma, sw, sh, l, t, s)
+                if (sc > refScore) {
+                    refScore = sc; refTop = t; refSize = s; refLeft = l
+                }
             }
         }
 
         return RectF(
-            (bestLeft * scale).toFloat(),
-            (refinedTop * scale).toFloat(),
-            ((bestLeft + bestSize) * scale).toFloat(),
-            ((refinedTop + bestSize) * scale).toFloat()
+            (refLeft * scale).toFloat(),
+            (refTop * scale).toFloat(),
+            ((refLeft + refSize) * scale).toFloat(),
+            ((refTop + refSize) * scale).toFloat()
         )
     }
 
-    private fun scoreGrid(luma: FloatArray, sw: Int, left: Int, top: Int, size: Int, sq: Float): Float {
-        var edgeSum = 0f
-        var edgeCount = 0
+    private fun scoreCheckerboard(luma: FloatArray, sw: Int, sh: Int, left: Int, top: Int, size: Int): Float {
+        val sq = size / 8f
+        val bg = FloatArray(64)
+        var lightSum = 0f
+        var darkSum = 0f
 
-        // Score the 7 internal horizontal gridlines
+        for (r in 0 until 8) {
+            for (c in 0 until 8) {
+                val x1 = (left + (c + 0.14f) * sq).toInt().coerceIn(0, sw - 1)
+                val y1 = (top + (r + 0.14f) * sq).toInt().coerceIn(0, sh - 1)
+                val x2 = (left + (c + 0.86f) * sq).toInt().coerceIn(0, sw - 1)
+                val y2 = (top + (r + 0.86f) * sq).toInt().coerceIn(0, sh - 1)
+                val v = (luma[y1 * sw + x1] + luma[y2 * sw + x2]) * 0.5f
+                bg[r * 8 + c] = v
+                if ((r + c) % 2 == 0) lightSum += v else darkSum += v
+            }
+        }
+
+        val meanLight = lightSum / 32f
+        val meanDark = darkSum / 32f
+        val contrast = abs(meanLight - meanDark)
+        if (contrast < 16f) return 0f
+
+        val mid = (meanLight + meanDark) * 0.5f
+        val lightIsBrighter = meanLight > meanDark
+        var matches = 0
+        for (r in 0 until 8) {
+            for (c in 0 until 8) {
+                val isLight = ((r + c) % 2 == 0)
+                val brighter = bg[r * 8 + c] > mid
+                if (brighter == (isLight == lightIsBrighter)) matches++
+            }
+        }
+
+        // Real chessboards match >= 54/64 squares; menus and UI fail this check
+        if (matches < 54) return 0f
+
+        // Bonus for sharp internal gridline transitions so box snaps to exact borders
+        var edgeSum = 0f
+        var edgeCnt = 0
         for (r in 1..7) {
-            val y = (top + r * sq).toInt()
-            if (y <= 1 || y >= (luma.size / sw) - 2) continue
+            val y = (top + r * sq).toInt().coerceIn(1, sh - 2)
             for (c in 0..7) {
                 val x = (left + (c + 0.5f) * sq).toInt().coerceIn(0, sw - 1)
-                val diff = abs(luma[(y - 1) * sw + x] - luma[(y + 1) * sw + x])
-                edgeSum += diff
-                edgeCount++
+                edgeSum += abs(luma[(y - 1) * sw + x] - luma[(y + 1) * sw + x])
+                edgeCnt++
             }
         }
-
-        // Score the 7 internal vertical gridlines
-        for (c in 1..7) {
-            val x = (left + c * sq).toInt()
-            if (x <= 1 || x >= sw - 2) continue
-            for (r in 0..7) {
-                val y = (top + (r + 0.5f) * sq).toInt().coerceIn(0, (luma.size / sw) - 1)
-                val diff = abs(luma[y * sw + (x - 1)] - luma[y * sw + (x + 1)])
-                edgeSum += diff
-                edgeCount++
-            }
-        }
-
-        // Penalize non-grid center lines (real chess squares are uniform at their center)
-        var centerNoise = 0f
-        var centerCount = 0
-        for (r in 2..5) {
-            val y = (top + (r + 0.5f) * sq).toInt().coerceIn(1, (luma.size / sw) - 2)
-            for (c in 0..7) {
-                val x = (left + (c + 0.5f) * sq).toInt().coerceIn(1, sw - 2)
-                centerNoise += abs(luma[y * sw + (x - 1)] - luma[y * sw + (x + 1)])
-                centerCount++
-            }
-        }
-
-        if (edgeCount == 0 || centerCount == 0) return 0f
-        return (edgeSum / edgeCount) - (centerNoise / centerCount) * 0.7f
+        val avgEdge = if (edgeCnt > 0) edgeSum / edgeCnt else 0f
+        return (matches / 64f) * (contrast + avgEdge * 0.6f)
     }
 
-    /**
-     * Checks if a cropped board looks like a fresh starting position:
-     * middle 4 ranks have low internal variance (empty), while outer 4 ranks have high variance (pieces).
-     */
     fun looksLikeStartingBoard(boardBitmap: Bitmap): Boolean {
         var outerStd = 0f
         var middleStd = 0f
@@ -170,7 +176,7 @@ class BoardDetector {
         }
         val avgOuter = outerStd / 32f
         val avgMiddle = middleStd / 32f
-        return avgOuter > 0.08f && avgMiddle < avgOuter * 0.45f
+        return avgOuter > 0.06f && avgMiddle < avgOuter * 0.55f
     }
 
     fun calibrateFromStartPosition(boardBitmap: Bitmap, whiteOnBottom: Boolean): Boolean {
@@ -326,10 +332,6 @@ class BoardDetector {
         return pixels
     }
 
-    /**
-     * Combines raw luminance + mean-centered contrast so yellow/green last-move highlights
-     * don't break piece matching while preserving white vs black piece distinction.
-     */
     private fun extractSquareFeature(board: Bitmap, row: Int, col: Int): FloatArray {
         val pixels = cropSquarePixels(board, row, col)
         val lumas = FloatArray(pixels.size)
