@@ -2,7 +2,14 @@ package com.chessvision.overlay
 
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.RectF
 import kotlin.math.abs
+import kotlin.math.sqrt
+
+data class DetectedPosition(
+    val fen: String,
+    val sideToMove: Char
+)
 
 class BoardDetector {
 
@@ -32,6 +39,139 @@ class BoardDetector {
     private var lastStableGrid: Array<CharArray>? = null
     private var pendingPlacement: String? = null
     private var sideToMove: Char = 'w'
+
+    /**
+     * Automatically locates a square 8x8 chessboard on the full screen by scoring
+     * internal 8x8 gridline contrast across candidate centered square regions.
+     */
+    fun autoDetectBoardRect(fullScreen: Bitmap): RectF? {
+        val scale = 4
+        val sw = (fullScreen.width / scale).coerceAtLeast(64)
+        val sh = (fullScreen.height / scale).coerceAtLeast(64)
+        val small = Bitmap.createScaledBitmap(fullScreen, sw, sh, true)
+        val pixels = IntArray(sw * sh)
+        small.getPixels(pixels, 0, sw, 0, 0, sw, sh)
+        small.recycle()
+
+        val luma = FloatArray(sw * sh)
+        for (i in pixels.indices) {
+            val c = pixels[i]
+            luma[i] = 0.299f * Color.red(c) + 0.587f * Color.green(c) + 0.114f * Color.blue(c)
+        }
+
+        var bestScore = 0f
+        var bestLeft = 0
+        var bestTop = 0
+        var bestSize = 0
+
+        // Test board widths from 84% to 100% of screen width (centered)
+        val minSize = (sw * 0.84f).toInt()
+        val maxSize = sw
+        var size = maxSize
+        while (size >= minSize) {
+            val left = (sw - size) / 2
+            val yMin = (sh * 0.08f).toInt()
+            val yMax = (sh - size - (sh * 0.04f).toInt()).coerceAtLeast(yMin + 1)
+            val sq = size / 8f
+
+            var top = yMin
+            while (top <= yMax) {
+                val score = scoreGrid(luma, sw, left, top, size, sq)
+                if (score > bestScore) {
+                    bestScore = score
+                    bestLeft = left
+                    bestTop = top
+                    bestSize = size
+                }
+                top += 2
+            }
+            size -= 4
+        }
+
+        // Require a clear checkerboard grid signal
+        if (bestScore < 14f || bestSize <= 0) return null
+
+        // Fine-tune top by +/- 3px at downscaled resolution
+        val sq = bestSize / 8f
+        var refinedTop = bestTop
+        var refinedScore = bestScore
+        for (t in (bestTop - 3).coerceAtLeast(0)..(bestTop + 3).coerceAtMost(sh - bestSize - 1)) {
+            val sc = scoreGrid(luma, sw, bestLeft, t, bestSize, sq)
+            if (sc > refinedScore) {
+                refinedScore = sc
+                refinedTop = t
+            }
+        }
+
+        return RectF(
+            (bestLeft * scale).toFloat(),
+            (refinedTop * scale).toFloat(),
+            ((bestLeft + bestSize) * scale).toFloat(),
+            ((refinedTop + bestSize) * scale).toFloat()
+        )
+    }
+
+    private fun scoreGrid(luma: FloatArray, sw: Int, left: Int, top: Int, size: Int, sq: Float): Float {
+        var edgeSum = 0f
+        var edgeCount = 0
+
+        // Score the 7 internal horizontal gridlines
+        for (r in 1..7) {
+            val y = (top + r * sq).toInt()
+            if (y <= 1 || y >= (luma.size / sw) - 2) continue
+            for (c in 0..7) {
+                val x = (left + (c + 0.5f) * sq).toInt().coerceIn(0, sw - 1)
+                val diff = abs(luma[(y - 1) * sw + x] - luma[(y + 1) * sw + x])
+                edgeSum += diff
+                edgeCount++
+            }
+        }
+
+        // Score the 7 internal vertical gridlines
+        for (c in 1..7) {
+            val x = (left + c * sq).toInt()
+            if (x <= 1 || x >= sw - 2) continue
+            for (r in 0..7) {
+                val y = (top + (r + 0.5f) * sq).toInt().coerceIn(0, (luma.size / sw) - 1)
+                val diff = abs(luma[y * sw + (x - 1)] - luma[y * sw + (x + 1)])
+                edgeSum += diff
+                edgeCount++
+            }
+        }
+
+        // Penalize non-grid center lines (real chess squares are uniform at their center)
+        var centerNoise = 0f
+        var centerCount = 0
+        for (r in 2..5) {
+            val y = (top + (r + 0.5f) * sq).toInt().coerceIn(1, (luma.size / sw) - 2)
+            for (c in 0..7) {
+                val x = (left + (c + 0.5f) * sq).toInt().coerceIn(1, sw - 2)
+                centerNoise += abs(luma[y * sw + (x - 1)] - luma[y * sw + (x + 1)])
+                centerCount++
+            }
+        }
+
+        if (edgeCount == 0 || centerCount == 0) return 0f
+        return (edgeSum / edgeCount) - (centerNoise / centerCount) * 0.7f
+    }
+
+    /**
+     * Checks if a cropped board looks like a fresh starting position:
+     * middle 4 ranks have low internal variance (empty), while outer 4 ranks have high variance (pieces).
+     */
+    fun looksLikeStartingBoard(boardBitmap: Bitmap): Boolean {
+        var outerStd = 0f
+        var middleStd = 0f
+        for (row in 0 until 8) {
+            for (col in 0 until 8) {
+                val std = squareStdDev(boardBitmap, row, col)
+                if (row in 2..5) middleStd += std else outerStd += std
+            }
+        }
+        val avgOuter = outerStd / 32f
+        val avgMiddle = middleStd / 32f
+        return avgOuter > 0.08f && avgMiddle < avgOuter * 0.45f
+    }
 
     fun calibrateFromStartPosition(boardBitmap: Bitmap, whiteOnBottom: Boolean): Boolean {
         if (boardBitmap.width < 64 || boardBitmap.height < 64) return false
@@ -70,7 +210,12 @@ class BoardDetector {
         return true
     }
 
-    fun detectNewFenIfSettled(boardBitmap: Bitmap, whiteOnBottom: Boolean): String? {
+    fun resetTracking() {
+        lastBoardPlacement = null
+        pendingPlacement = null
+    }
+
+    fun detectNewPositionIfSettled(boardBitmap: Bitmap, whiteOnBottom: Boolean): DetectedPosition? {
         if (!isCalibrated) return null
 
         val grid = Array(8) { CharArray(8) { '.' } }
@@ -110,7 +255,22 @@ class BoardDetector {
         lastBoardPlacement = placement
         lastStableGrid = grid
         pendingPlacement = null
-        return "$placement $sideToMove KQkq - 0 1"
+
+        val castling = computeCastlingRights(grid)
+        return DetectedPosition("$placement $sideToMove $castling - 0 1", sideToMove)
+    }
+
+    private fun computeCastlingRights(grid: Array<CharArray>): String {
+        val sb = StringBuilder()
+        if (grid[7][4] == 'K') {
+            if (grid[7][7] == 'R') sb.append('K')
+            if (grid[7][0] == 'R') sb.append('Q')
+        }
+        if (grid[0][4] == 'k') {
+            if (grid[0][7] == 'r') sb.append('k')
+            if (grid[0][0] == 'r') sb.append('q')
+        }
+        return if (sb.isEmpty()) "-" else sb.toString()
     }
 
     private fun inferNextTurn(prev: Array<CharArray>, curr: Array<CharArray>, fallback: Char): Char {
@@ -132,7 +292,23 @@ class BoardDetector {
         }
     }
 
-    private fun extractSquareFeature(board: Bitmap, row: Int, col: Int): FloatArray {
+    private fun squareStdDev(board: Bitmap, row: Int, col: Int): Float {
+        val pixels = cropSquarePixels(board, row, col)
+        var sum = 0f
+        val lumas = FloatArray(pixels.size)
+        for (i in pixels.indices) {
+            val c = pixels[i]
+            val l = (0.299f * Color.red(c) + 0.587f * Color.green(c) + 0.114f * Color.blue(c)) / 255f
+            lumas[i] = l
+            sum += l
+        }
+        val mean = sum / lumas.size
+        var varSum = 0f
+        for (l in lumas) { val d = l - mean; varSum += d * d }
+        return sqrt(varSum / lumas.size)
+    }
+
+    private fun cropSquarePixels(board: Bitmap, row: Int, col: Int): IntArray {
         val sqW = board.width / 8f
         val sqH = board.height / 8f
         val left = (col * sqW + sqW * CROP_MARGIN).toInt().coerceIn(0, board.width - 2)
@@ -147,13 +323,29 @@ class BoardDetector {
         val pixels = IntArray(SAMPLE_SIZE * SAMPLE_SIZE)
         scaled.getPixels(pixels, 0, SAMPLE_SIZE, 0, 0, SAMPLE_SIZE, SAMPLE_SIZE)
         scaled.recycle()
+        return pixels
+    }
 
-        val features = FloatArray(pixels.size * 3)
+    /**
+     * Combines raw luminance + mean-centered contrast so yellow/green last-move highlights
+     * don't break piece matching while preserving white vs black piece distinction.
+     */
+    private fun extractSquareFeature(board: Bitmap, row: Int, col: Int): FloatArray {
+        val pixels = cropSquarePixels(board, row, col)
+        val lumas = FloatArray(pixels.size)
+        var meanL = 0f
         for (i in pixels.indices) {
-            val px = pixels[i]
-            features[i * 3] = Color.red(px) / 255f
-            features[i * 3 + 1] = Color.green(px) / 255f
-            features[i * 3 + 2] = Color.blue(px) / 255f
+            val c = pixels[i]
+            val l = (0.299f * Color.red(c) + 0.587f * Color.green(c) + 0.114f * Color.blue(c)) / 255f
+            lumas[i] = l
+            meanL += l
+        }
+        meanL /= lumas.size
+
+        val features = FloatArray(pixels.size * 2)
+        for (i in pixels.indices) {
+            features[i * 2] = lumas[i] * 0.6f
+            features[i * 2 + 1] = (lumas[i] - meanL) * 1.4f
         }
         return features
     }

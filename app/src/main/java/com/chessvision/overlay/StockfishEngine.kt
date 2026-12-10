@@ -36,7 +36,7 @@ class StockfishEngine(private val context: Context) {
 
     suspend fun start(): Boolean = withContext(Dispatchers.IO) {
         mutex.withLock {
-            if (process != null) return@withLock true
+            if (process?.isAlive == true) return@withLock true
             startUnlocked()
         }
     }
@@ -44,41 +44,55 @@ class StockfishEngine(private val context: Context) {
     suspend fun analyze(fen: String, moveTimeMs: Long = 800L): EngineResult? =
         withContext(Dispatchers.IO) {
             mutex.withLock {
-                if (process == null && !startUnlocked()) return@withLock null
-                try {
-                    sendCommand("stop")
-                    sendCommand("position fen $fen")
-                    sendCommand("go movetime $moveTimeMs")
+                if (process?.isAlive != true && !startUnlocked()) return@withLock null
+                val firstTry = runSearchUnlocked(fen, moveTimeMs)
+                if (firstTry != null) return@withLock firstTry
 
-                    var lastCp: Int? = null
-                    var lastMate: Int? = null
-                    val r = reader ?: return@withLock null
-
-                    while (true) {
-                        val line = r.readLine() ?: break
-                        if (line.startsWith("info ") && line.contains(" score ")) {
-                            val tokens = line.split(" ")
-                            val scoreIdx = tokens.indexOf("score")
-                            if (scoreIdx != -1 && scoreIdx + 2 < tokens.size) {
-                                when (tokens[scoreIdx + 1]) {
-                                    "cp" -> { lastCp = tokens[scoreIdx + 2].toIntOrNull(); lastMate = null }
-                                    "mate" -> { lastMate = tokens[scoreIdx + 2].toIntOrNull(); lastCp = null }
-                                }
-                            }
-                        } else if (line.startsWith("bestmove ")) {
-                            val parts = line.split(" ")
-                            val best = parts.getOrNull(1) ?: return@withLock null
-                            if (best == "(none)") return@withLock null
-                            val ponder = if (parts.getOrNull(2) == "ponder") parts.getOrNull(3) else null
-                            return@withLock EngineResult(best, ponder, lastCp, lastMate)
-                        }
-                    }
-                    null
-                } catch (_: Exception) {
-                    null
-                }
+                // Auto-restart once if engine stalled or exited
+                stopInternal()
+                if (!startUnlocked()) return@withLock null
+                runSearchUnlocked(fen, moveTimeMs)
             }
         }
+
+    private fun runSearchUnlocked(fen: String, moveTimeMs: Long): EngineResult? {
+        return try {
+            sendCommand("stop")
+            sendCommand("isready")
+            if (!waitForToken("readyok", 1500)) return null
+
+            sendCommand("position fen $fen")
+            sendCommand("go movetime $moveTimeMs")
+
+            var lastCp: Int? = null
+            var lastMate: Int? = null
+            val r = reader ?: return null
+            val deadline = System.currentTimeMillis() + moveTimeMs + 3000L
+
+            while (System.currentTimeMillis() < deadline) {
+                val line = r.readLine() ?: break
+                if (line.startsWith("info ") && line.contains(" score ")) {
+                    val tokens = line.split(" ")
+                    val scoreIdx = tokens.indexOf("score")
+                    if (scoreIdx != -1 && scoreIdx + 2 < tokens.size) {
+                        when (tokens[scoreIdx + 1]) {
+                            "cp" -> { lastCp = tokens[scoreIdx + 2].toIntOrNull(); lastMate = null }
+                            "mate" -> { lastMate = tokens[scoreIdx + 2].toIntOrNull(); lastCp = null }
+                        }
+                    }
+                } else if (line.startsWith("bestmove ")) {
+                    val parts = line.split(" ")
+                    val best = parts.getOrNull(1) ?: return null
+                    if (best == "(none)" || best.length < 4) return null
+                    val ponder = if (parts.getOrNull(2) == "ponder") parts.getOrNull(3) else null
+                    return EngineResult(best, ponder, lastCp, lastMate)
+                }
+            }
+            null
+        } catch (_: Exception) {
+            null
+        }
+    }
 
     fun stop() = stopInternal()
 
@@ -91,12 +105,12 @@ class StockfishEngine(private val context: Context) {
             writer = BufferedWriter(OutputStreamWriter(proc.outputStream))
             reader = BufferedReader(InputStreamReader(proc.inputStream))
             sendCommand("uci")
-            waitForToken("uciok")
+            if (!waitForToken("uciok", 3000)) { stopInternal(); return false }
             sendCommand("setoption name Threads value 2")
             sendCommand("setoption name Hash value 64")
             sendCommand("setoption name Skill Level value 20")
             sendCommand("isready")
-            waitForToken("readyok")
+            if (!waitForToken("readyok", 3000)) { stopInternal(); return false }
             true
         } catch (_: Exception) {
             stopInternal()
@@ -108,12 +122,14 @@ class StockfishEngine(private val context: Context) {
         writer?.apply { write(cmd); newLine(); flush() }
     }
 
-    private fun waitForToken(token: String) {
-        val r = reader ?: return
-        while (true) {
-            val line = r.readLine() ?: break
-            if (line.contains(token)) break
+    private fun waitForToken(token: String, maxLines: Int): Boolean {
+        val r = reader ?: return false
+        var count = 0
+        while (count++ < maxLines) {
+            val line = r.readLine() ?: return false
+            if (line.contains(token)) return true
         }
+        return false
     }
 
     private fun stopInternal() {

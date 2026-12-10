@@ -66,8 +66,9 @@ class ChessOverlayService : Service() {
     private var screenH = 2400
     private var screenDpi = 420
     private var boardRect = RectF(40f, 520f, 1040f, 1520f)
+    private var boardLocked = false
     private var thinkTimeMs = 800L
-    private var autoEnabled = false
+    private var autoEnabled = true
     private var whiteOnBottom = true
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -112,8 +113,9 @@ class ChessOverlayService : Service() {
             serviceScope.launch {
                 val ok = stockfish.start()
                 withContext(Dispatchers.Main) {
-                    arrowOverlay.evalText = if (ok) "SF19 Ready - Align & Calib" else "SF Binary Error"
+                    arrowOverlay.evalText = if (ok) "Scanning for board..." else "SF Binary Error"
                 }
+                if (ok && autoEnabled) startScanLoop()
             }
         } else {
             stopSelf()
@@ -130,7 +132,7 @@ class ChessOverlayService : Service() {
         }
         val notification: Notification = NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("ChessVision Stockfish Active")
-            .setContentText("Watching calibrated board region for moves")
+            .setContentText("Auto-detecting board and your best moves")
             .setSmallIcon(android.R.drawable.ic_menu_compass)
             .setOngoing(true)
             .build()
@@ -172,9 +174,7 @@ class ChessOverlayService : Service() {
                         val cropped = Bitmap.createBitmap(raw, 0, 0, screenW, screenH)
                         raw.recycle()
                         cropped
-                    } else {
-                        raw
-                    }
+                    } else raw
                     synchronized(frameLock) {
                         latestFullScreen?.recycle()
                         latestFullScreen = clean
@@ -234,6 +234,8 @@ class ChessOverlayService : Service() {
         val btnSide = hudView.findViewById<TextView>(R.id.btnSide)
         val btnClose = hudView.findViewById<TextView>(R.id.btnClose)
 
+        btnAuto.text = "Auto: ON"
+
         dragHandle.setOnTouchListener(object : View.OnTouchListener {
             private var startX = 0; private var startY = 0; private var tx = 0f; private var ty = 0f
             override fun onTouch(v: View?, e: MotionEvent): Boolean {
@@ -251,23 +253,24 @@ class ChessOverlayService : Service() {
         })
 
         btnAlign.setOnClickListener {
-            if (calibrationView == null) { showCalibrationBox(); btnAlign.text = "Lock" }
-            else { hideCalibrationBox(); btnAlign.text = "Align" }
+            if (calibrationView == null) {
+                boardLocked = true
+                showCalibrationBox()
+                btnAlign.text = "Lock"
+            } else {
+                hideCalibrationBox()
+                btnAlign.text = "Align"
+            }
         }
 
         btnCalibrate.setOnClickListener {
             serviceScope.launch {
-                val bmp = captureBoardBitmap()
-                if (bmp == null) {
-                    withContext(Dispatchers.Main) {
-                        arrowOverlay.evalText = "No frame yet - move screen"
-                    }
-                    return@launch
-                }
+                val bmp = captureBoardBitmap() ?: return@launch
                 val ok = detector.calibrateFromStartPosition(bmp, whiteOnBottom)
                 bmp.recycle()
                 withContext(Dispatchers.Main) {
-                    arrowOverlay.evalText = if (ok) "Calibrated! Tap Auto" else "Calib Failed"
+                    arrowOverlay.bestMoveUci = null
+                    arrowOverlay.evalText = if (ok) "Calibrated" else "Calib Failed"
                 }
             }
         }
@@ -276,14 +279,13 @@ class ChessOverlayService : Service() {
             autoEnabled = !autoEnabled
             btnAuto.text = if (autoEnabled) "Auto: ON" else "Auto: OFF"
             if (autoEnabled) {
-                if (!detector.isCalibrated) {
-                    arrowOverlay.evalText = "Tap Calib on start board first"
-                } else {
-                    arrowOverlay.evalText = "Watching board..."
-                    startScanLoop()
-                }
+                boardLocked = false
+                detector.resetTracking()
+                startScanLoop()
             } else {
                 scanJob?.cancel()
+                arrowOverlay.bestMoveUci = null
+                arrowOverlay.evalText = "Paused"
             }
         }
 
@@ -291,6 +293,8 @@ class ChessOverlayService : Service() {
             whiteOnBottom = !whiteOnBottom
             btnSide.text = if (whiteOnBottom) "W" else "B"
             arrowOverlay.whiteOnBottom = whiteOnBottom
+            arrowOverlay.bestMoveUci = null
+            detector.resetTracking()
         }
 
         btnClose.setOnClickListener { stopSelf() }
@@ -315,44 +319,99 @@ class ChessOverlayService : Service() {
         scanJob?.cancel()
         scanJob = serviceScope.launch {
             while (isActive && autoEnabled) {
-                if (detector.isCalibrated && calibrationView == null) {
-                    val boardBmp = captureBoardBitmap()
-                    if (boardBmp != null) {
-                        val fen = detector.detectNewFenIfSettled(boardBmp, whiteOnBottom)
-                        boardBmp.recycle()
-                        if (fen != null) {
-                            withContext(Dispatchers.Main) { arrowOverlay.evalText = "Thinking..." }
-                            val result = stockfish.analyze(fen, thinkTimeMs)
-                            withContext(Dispatchers.Main) {
-                                if (result != null) {
-                                    arrowOverlay.bestMoveUci = result.bestMove
-                                    arrowOverlay.evalText = "${result.bestMove} (${result.formatEval()})"
+                if (calibrationView == null) {
+                    if (!detector.isCalibrated && !boardLocked) {
+                        val fullCopy = copyLatestFullScreen()
+                        if (fullCopy != null) {
+                            val detected = detector.autoDetectBoardRect(fullCopy)
+                            if (detected != null) {
+                                val loc = IntArray(2)
+                                withContext(Dispatchers.Main) { arrowOverlay.getLocationOnScreen(loc) }
+                                val overlayRect = RectF(
+                                    detected.left - loc[0],
+                                    detected.top - loc[1],
+                                    detected.right - loc[0],
+                                    detected.bottom - loc[1]
+                                )
+                                boardRect = overlayRect
+                                withContext(Dispatchers.Main) { arrowOverlay.boardRect = RectF(overlayRect) }
+
+                                val crop = cropFromFull(fullCopy, detected)
+                                if (crop != null) {
+                                    if (detector.looksLikeStartingBoard(crop)) {
+                                        detector.calibrateFromStartPosition(crop, whiteOnBottom)
+                                        withContext(Dispatchers.Main) { arrowOverlay.evalText = "Board locked! Ready" }
+                                    } else {
+                                        withContext(Dispatchers.Main) { arrowOverlay.evalText = "Board found - start new game" }
+                                    }
+                                    crop.recycle()
+                                }
+                            }
+                            fullCopy.recycle()
+                        }
+                    }
+
+                    if (detector.isCalibrated) {
+                        val boardBmp = captureBoardBitmap()
+                        if (boardBmp != null) {
+                            val pos = detector.detectNewPositionIfSettled(boardBmp, whiteOnBottom)
+                            boardBmp.recycle()
+                            if (pos != null) {
+                                val mySide = if (whiteOnBottom) 'w' else 'b'
+                                if (pos.sideToMove != mySide) {
+                                    withContext(Dispatchers.Main) {
+                                        arrowOverlay.bestMoveUci = null
+                                        arrowOverlay.evalText = "Enemy turn..."
+                                    }
                                 } else {
-                                    arrowOverlay.evalText = "SF returned no move"
+                                    withContext(Dispatchers.Main) { arrowOverlay.evalText = "Thinking..." }
+                                    val result = stockfish.analyze(pos.fen, thinkTimeMs)
+                                    withContext(Dispatchers.Main) {
+                                        if (result != null) {
+                                            arrowOverlay.bestMoveUci = result.bestMove
+                                            arrowOverlay.evalText = "${result.bestMove} (${result.formatEval()})"
+                                        } else {
+                                            arrowOverlay.evalText = "Retrying..."
+                                            detector.resetTracking()
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
                 }
-                delay(400L)
+                delay(350L)
             }
         }
+    }
+
+    private fun copyLatestFullScreen(): Bitmap? = synchronized(frameLock) {
+        val full = latestFullScreen ?: return@synchronized null
+        if (full.isRecycled) return@synchronized null
+        full.copy(Bitmap.Config.ARGB_8888, false)
+    }
+
+    private fun cropFromFull(full: Bitmap, rect: RectF): Bitmap? {
+        val left = rect.left.toInt().coerceIn(0, full.width - 8)
+        val top = rect.top.toInt().coerceIn(0, full.height - 8)
+        val w = rect.width().toInt().coerceIn(8, full.width - left)
+        val h = rect.height().toInt().coerceIn(8, full.height - top)
+        return Bitmap.createBitmap(full, left, top, w, h)
     }
 
     private fun captureBoardBitmap(): Bitmap? {
         val loc = IntArray(2)
         arrowOverlay.getLocationOnScreen(loc)
-        val offsetX = loc[0]
-        val offsetY = loc[1]
-
+        val screenRect = RectF(
+            boardRect.left + loc[0],
+            boardRect.top + loc[1],
+            boardRect.right + loc[0],
+            boardRect.bottom + loc[1]
+        )
         return synchronized(frameLock) {
             val full = latestFullScreen ?: return@synchronized null
             if (full.isRecycled) return@synchronized null
-            val left = (boardRect.left.toInt() + offsetX).coerceIn(0, full.width - 8)
-            val top = (boardRect.top.toInt() + offsetY).coerceIn(0, full.height - 8)
-            val w = boardRect.width().toInt().coerceIn(8, full.width - left)
-            val h = boardRect.height().toInt().coerceIn(8, full.height - top)
-            Bitmap.createBitmap(full, left, top, w, h)
+            cropFromFull(full, screenRect)
         }
     }
 
