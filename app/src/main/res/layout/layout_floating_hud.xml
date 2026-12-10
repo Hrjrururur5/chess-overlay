@@ -6,61 +6,18 @@
     android:background="@drawable/bg_hud_pill"
     android:gravity="center_vertical"
     android:orientation="horizontal"
-    android:paddingHorizontal="10dp"
-    android:paddingVertical="6dp">
+    android:paddingHorizontal="12dp"
+    android:paddingVertical="8dp">
 
     <TextView
-        android:id="@+id/tvDragHandle"
+        android:id="@+id/btnStart"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:paddingHorizontal="6dp"
-        android:text="::"
-        android:textColor="#64748B"
-        android:textSize="14sp"
-        android:textStyle="bold" />
-
-    <TextView
-        android:id="@+id/btnAlign"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:paddingHorizontal="8dp"
+        android:paddingHorizontal="10dp"
         android:paddingVertical="4dp"
-        android:text="Align"
-        android:textColor="#F8FAFC"
-        android:textSize="12sp"
-        android:textStyle="bold" />
-
-    <TextView
-        android:id="@+id/btnCalibrate"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:paddingHorizontal="8dp"
-        android:paddingVertical="4dp"
-        android:text="Calib"
-        android:textColor="#38BDF8"
-        android:textSize="12sp"
-        android:textStyle="bold" />
-
-    <TextView
-        android:id="@+id/btnAuto"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:paddingHorizontal="8dp"
-        android:paddingVertical="4dp"
-        android:text="Auto: OFF"
-        android:textColor="#FACC15"
-        android:textSize="12sp"
-        android:textStyle="bold" />
-
-    <TextView
-        android:id="@+id/btnSide"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:paddingHorizontal="8dp"
-        android:paddingVertical="4dp"
-        android:text="W"
-        android:textColor="#E2E8F0"
-        android:textSize="12sp"
+        android:text="Start"
+        android:textColor="#22C55E"
+        android:textSize="15sp"
         android:textStyle="bold" />
 
     <TextView
@@ -69,8 +26,8 @@
         android:layout_height="wrap_content"
         android:paddingHorizontal="8dp"
         android:paddingVertical="4dp"
-        android:text="X"
-        android:textColor="#F87171"
-        android:textSize="12sp"
+        android:text="×"
+        android:textColor="#94A3B8"
+        android:textSize="16sp"
         android:textStyle="bold" />
 </LinearLayout>
