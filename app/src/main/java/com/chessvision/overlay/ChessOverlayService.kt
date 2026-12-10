@@ -1,8 +1,17 @@
 package com.chessvision.overlay
 
+import android.app.Activity
 import android.app.Notification
-import android.app.NotificationChannel
-import android.app.NotificationManager
+import android.os.Handler
+import android.os.Looper
+import android.app.Activity
+import android.app.Notification
+import android.os.Handler
+import android.os.LooperChannel
+import android.app.Activity
+import android.app.Notification
+import android.os.Handler
+import android.os.LooperManager
 import android.app.Service
 import android.content.Context
 import android.content.Intent
@@ -84,7 +93,7 @@ class ChessOverlayService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         startForegroundNotification()
         thinkTimeMs = intent?.getLongExtra(EXTRA_THINK_TIME_MS, 800L) ?: 800L
-        val resultCode = intent?.getIntExtra(EXTRA_RESULT_CODE, -1) ?: -1
+        val resultCode = intent?.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED) ?: Activity.RESULT_CANCELED
         val resultData: Intent? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             intent?.getParcelableExtra(EXTRA_RESULT_DATA, Intent::class.java)
         } else {
@@ -92,7 +101,7 @@ class ChessOverlayService : Service() {
             intent?.getParcelableExtra(EXTRA_RESULT_DATA)
         }
 
-        if (resultCode != -1 && resultData != null) {
+        if (resultCode == Activity.RESULT_OK && resultData != null) {
             setupMediaProjection(resultCode, resultData)
             setupOverlays()
             serviceScope.launch {
@@ -134,7 +143,7 @@ class ChessOverlayService : Service() {
         mediaProjection = projection
         projection.registerCallback(object : MediaProjection.Callback() {
             override fun onStop() { stopSelf() }
-        }, null)
+        }, Handler(Looper.getMainLooper()))
 
         imageReader = ImageReader.newInstance(screenW, screenH, PixelFormat.RGBA_8888, 2)
         virtualDisplay = projection.createVirtualDisplay(
