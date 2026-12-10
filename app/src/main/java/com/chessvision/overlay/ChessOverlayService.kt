@@ -96,8 +96,12 @@ class ChessOverlayService : Service() {
         }
 
         if (resultCode == Activity.RESULT_OK && resultData != null) {
-            setupMediaProjection(resultCode, resultData)
             setupOverlays()
+            try {
+                setupMediaProjection(resultCode, resultData)
+            } catch (e: Exception) {
+                Toast.makeText(this, "Capture error: ${e.message}", Toast.LENGTH_LONG).show()
+            }
             serviceScope.launch {
                 val ok = stockfish.start()
                 withContext(Dispatchers.Main) {

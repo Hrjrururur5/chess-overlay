@@ -44,7 +44,6 @@ class MainActivity : AppCompatActivity() {
             }
             ContextCompat.startForegroundService(this, serviceIntent)
             Toast.makeText(this, "Overlay started! Open your chess app.", Toast.LENGTH_SHORT).show()
-            moveTaskToBack(true)
         } else {
             Toast.makeText(this, "Screen capture permission is required.", Toast.LENGTH_SHORT).show()
         }
