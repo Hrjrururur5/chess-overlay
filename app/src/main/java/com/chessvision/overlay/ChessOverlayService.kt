@@ -112,9 +112,14 @@ class ChessOverlayService : Service() {
                 Toast.makeText(this, "Capture error: ${e.message}", Toast.LENGTH_LONG).show()
             }
             serviceScope.launch {
-                val ok = stockfish.start()
+                val sfOk = stockfish.start()
+                val modelOk = detector.initModel(this@ChessOverlayService)
                 withContext(Dispatchers.Main) {
-                    arrowOverlay.evalText = if (ok) "Tap Start on new game" else "SF Binary Error"
+                    arrowOverlay.evalText = when {
+                        !sfOk -> "SF Binary Error"
+                        !modelOk -> "ONNX Model Error"
+                        else -> "Tap Start on board"
+                    }
                 }
             }
         } else {
@@ -261,6 +266,7 @@ class ChessOverlayService : Service() {
             arrowOverlay.bestMoveUci = null
             arrowOverlay.evalText = "Finding board..."
             arrowBoardFingerprint = null
+            detector.resetTracking()
             startAutoLoop()
         } else {
             btnStart.text = "Start"
@@ -275,7 +281,13 @@ class ChessOverlayService : Service() {
     private fun startAutoLoop() {
         scanJob?.cancel()
         scanJob = serviceScope.launch {
-            // Step 1: Auto-detect board & calibrate once on Start
+            // Ensure ONNX model is ready even if user tapped Start immediately
+            if (!detector.initModel(this@ChessOverlayService)) {
+                withContext(Dispatchers.Main) { arrowOverlay.evalText = "ONNX Model Error" }
+                return@launch
+            }
+
+            // Step 1: Auto-detect board & side once on Start
             var ready = false
             while (isActive && running && !ready) {
                 val full = copyLatestFullScreen()
@@ -430,7 +442,7 @@ class ChessOverlayService : Service() {
         return synchronized(frameLock) {
             val full = latestFullScreen ?: return@synchronized null
             if (full.isRecycled) return@synchronized null
-                        cropFromFull(full, screenRect)
+            cropFromFull(full, screenRect)
         }
     }
 
@@ -438,6 +450,7 @@ class ChessOverlayService : Service() {
         scanJob?.cancel()
         serviceScope.cancel()
         stockfish.stop()
+        detector.close()
         synchronized(frameLock) { latestFullScreen?.recycle(); latestFullScreen = null }
         runCatching { windowManager.removeView(arrowOverlay) }
         runCatching { windowManager.removeView(hudView) }

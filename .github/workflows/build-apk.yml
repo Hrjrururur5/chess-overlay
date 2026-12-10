@@ -20,6 +20,11 @@ jobs:
           SF_BIN=$(find sf_tmp -type f -exec ls -S {} + | head -n 1)
           cp "$SF_BIN" app/src/main/jniLibs/arm64-v8a/libstockfish.so
           rm -rf sf_tmp sf.tar.gz
+      - name: Download Fenshot ONNX Model
+        run: |
+          mkdir -p app/src/main/assets
+          curl -fSL -o app/src/main/assets/chess-tiles-v2.onnx \
+            "https://github.com/scoriiu/fenshot/raw/refs/heads/main/packages/fenshot/model/chess-tiles-v2.onnx"
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
