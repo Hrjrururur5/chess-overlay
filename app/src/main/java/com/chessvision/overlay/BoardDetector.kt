@@ -33,9 +33,9 @@ class BoardDetector {
         // Exact class order from scoriiu/fenshot (packages/fenshot/src/fen.ts)
         private const val LABELS = "1KQRBNPkqrbnp"
 
-        private const val START_PLACEMENT = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR"
-        private const val MIN_TILE_CONFIDENCE = 0.45f
-        private const val MIN_MEAN_CONFIDENCE = 0.75f
+        // Tuned so highlighted last-move / check squares don't get rejected
+        private const val MIN_TILE_CONFIDENCE = 0.25f
+        private const val MIN_MEAN_CONFIDENCE = 0.60f
         private const val SETTLE_FRAMES = 2
     }
 
@@ -45,13 +45,7 @@ class BoardDetector {
     private var pendingPlacement: String? = null
     private var pendingFrames: Int = 0
     private var lastEmittedPlacement: String? = null
-    private var lastEmittedGrid: Array<CharArray>? = null
-    private var lastSideToMove: Char = 'w'
 
-    /**
-     * Loads scoriiu/fenshot's 1.23 MB chess-tiles-v2.onnx model from app/src/main/assets/.
-     * Call once in ChessOverlayService.onCreate() via detector.initModel(this).
-     */
     @Synchronized
     fun initModel(context: Context): Boolean {
         if (ortSession != null) return true
@@ -81,10 +75,6 @@ class BoardDetector {
         }
     }
 
-    /**
-     * Kept for API compatibility with ChessOverlayService.
-     * Neural CNN classification works on any mid-game position without start-board calibration.
-     */
     fun calibrateFromStartPosition(boardBitmap: Bitmap, whiteOnBottom: Boolean): Boolean {
         return ortSession != null
     }
@@ -93,14 +83,8 @@ class BoardDetector {
         pendingPlacement = null
         pendingFrames = 0
         lastEmittedPlacement = null
-        lastEmittedGrid = null
-        lastSideToMove = 'w'
     }
 
-    /**
-     * 64-square checkerboard parity auto-board finder.
-     * Downscales the screen by 4, computes luma, and finds the highest-scoring square 8x8 grid.
-     */
     fun autoDetectBoardRect(fullScreen: Bitmap): RectF? {
         val scale = 4
         val sw = fullScreen.width / scale
@@ -156,7 +140,6 @@ class BoardDetector {
 
         if (bestScore < 6.0f) return null
 
-        // Local refinement around best (left, top, size)
         var rLeft = bestLeft
         var rTop = bestTop
         var rSize = bestSize
@@ -212,7 +195,6 @@ class BoardDetector {
                 val x0 = (left + (c + 0.12f) * sq).toInt().coerceIn(0, sw - 1)
                 val x1 = (left + (c + 0.88f) * sq).toInt().coerceIn(x0 + 1, sw)
 
-                // Sample corner ring (avoids piece centers) for stronger square-color contrast
                 var sum = 0f
                 var count = 0
                 val yStep = max(1, (y1 - y0) / 3)
@@ -269,8 +251,8 @@ class BoardDetector {
     }
 
     /**
-     * Classifies all 64 squares with chess-tiles-v2.onnx and returns a new DetectedPosition
-     * once the board has settled across consecutive frames.
+     * chessSF-style FEN trigger: whenever the board placement changes and settles,
+     * immediately emit a FEN with sideToMove = mySide (never stalls on "Enemy turn...").
      */
     fun detectNewPositionIfSettled(boardBitmap: Bitmap, whiteOnBottom: Boolean): DetectedPosition? {
         val env = ortEnv ?: return null
@@ -309,7 +291,6 @@ class BoardDetector {
                     }
                 }
 
-                // Map tile (rank=0 bottom, file=0 left) to FEN grid (row=0 rank 8, col=0 file A)
                 val fenRow = if (whiteOnBottom) 7 - rank else rank
                 val fenCol = if (whiteOnBottom) file else 7 - file
 
@@ -352,32 +333,18 @@ class BoardDetector {
 
         if (pendingFrames < SETTLE_FRAMES) return null
 
+        // chessSF method: always evaluate for the player's side whenever placement changes
         val mySide = if (whiteOnBottom) 'w' else 'b'
-        val prevGrid = lastEmittedGrid
-        val sideToMove = when {
-            placement == START_PLACEMENT -> 'w'
-            prevGrid != null -> inferNextTurn(prevGrid, grid, mySide)
-            else -> mySide
-        }
-
         val castling = computeCastling(grid)
-        val fen = "$placement $sideToMove $castling - 0 1"
+        val fen = "$placement $mySide $castling - 0 1"
 
         lastEmittedPlacement = placement
-        lastEmittedGrid = Array(8) { r -> grid[r].clone() }
-        lastSideToMove = sideToMove
         pendingPlacement = null
         pendingFrames = 0
 
-        return DetectedPosition(fen = fen, sideToMove = sideToMove)
+        return DetectedPosition(fen = fen, sideToMove = mySide)
     }
 
-    /**
-     * Matches scoriiu/fenshot preprocessing exactly:
-     * 1. ITU-R 601 grayscale: 0.299*R + 0.587*G + 0.114*B
-     * 2. Center-aligned bilinear resize to 256x256, normalized to [0, 1]
-     * 3. 64 tiles of 32x32 in rank-major order (rank=0 bottom, file=0 left) -> [64, 1024]
-     */
     private fun extractTilesInput(boardBitmap: Bitmap): FloatArray {
         val w = boardBitmap.width
         val h = boardBitmap.height
@@ -462,7 +429,6 @@ class BoardDetector {
                 }
             }
 
-            // Ensure probabilities are normalized if model output ever returns raw logits
             for (t in 0 until 64) {
                 val base = t * NUM_CLASSES
                 var sum = 0f
@@ -537,44 +503,6 @@ class BoardDetector {
             }
         }
         return false
-    }
-
-    private fun inferNextTurn(
-        prev: Array<CharArray>,
-        curr: Array<CharArray>,
-        mySide: Char
-    ): Char {
-        var whiteAppeared = 0
-        var blackAppeared = 0
-        var whiteDisappeared = 0
-        var blackDisappeared = 0
-
-        for (r in 0 until 8) {
-            for (c in 0 until 8) {
-                val p = prev[r][c]
-                val q = curr[r][c]
-                if (p == q) continue
-                if (q in 'A'..'Z') whiteAppeared++
-                if (q in 'a'..'z') blackAppeared++
-                if (p in 'A'..'Z') whiteDisappeared++
-                if (p in 'a'..'z') blackDisappeared++
-            }
-        }
-
-        // If a white piece appeared on a new square (and no black piece appeared), White just moved -> Black's turn
-        if (whiteAppeared > 0 && blackAppeared == 0) return 'b'
-        if (blackAppeared > 0 && whiteAppeared == 0) return 'w'
-
-        // Fallback using net activity or flipping last turn
-        val whiteActivity = whiteAppeared * 2 + whiteDisappeared
-        val blackActivity = blackAppeared * 2 + blackDisappeared
-        return when {
-            whiteActivity > blackActivity -> 'b'
-            blackActivity > whiteActivity -> 'w'
-            lastSideToMove == 'w' -> 'b'
-            lastSideToMove == 'b' -> 'w'
-            else -> mySide
-        }
     }
 
     private fun computeCastling(grid: Array<CharArray>): String {

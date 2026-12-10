@@ -224,7 +224,6 @@ class ChessOverlayService : Service() {
         val btnStart = hudView.findViewById<TextView>(R.id.btnStart)
         val btnClose = hudView.findViewById<TextView>(R.id.btnClose)
 
-        // Tap Start to run/stop; drag Start to move the floating pill
         btnStart.setOnTouchListener(object : View.OnTouchListener {
             private var startX = 0; private var startY = 0
             private var downX = 0f; private var downY = 0f
@@ -281,7 +280,6 @@ class ChessOverlayService : Service() {
     private fun startAutoLoop() {
         scanJob?.cancel()
         scanJob = serviceScope.launch {
-            // Ensure ONNX model is ready even if user tapped Start immediately
             if (!detector.initModel(this@ChessOverlayService)) {
                 withContext(Dispatchers.Main) { arrowOverlay.evalText = "ONNX Model Error" }
                 return@launch
@@ -319,7 +317,7 @@ class ChessOverlayService : Service() {
                 if (!ready) delay(350L)
             }
 
-            // Step 2: Watch for moves; clear arrow on change so our arrow never blocks reading
+            // Step 2: chessSF-style watch loop — trigger Stockfish whenever the board changes
             while (isActive && running) {
                 val boardBmp = captureBoardBitmap()
                 if (boardBmp != null) {
@@ -327,19 +325,18 @@ class ChessOverlayService : Service() {
                     val prevArrowFp = arrowBoardFingerprint
 
                     if (prevArrowFp != null) {
-                        // Arrow is currently shown: wait until the player/AI moves on screen
-                        val diff = fingerprintDiff(fp, prevArrowFp)
+                        // Per-square change check: moving even 1 pawn changes 2 squares by ~25-120 luma
+                        val sqDiff = maxSquareDiff(fp, prevArrowFp)
                         boardBmp.recycle()
-                        if (diff > 5.5f) {
-                            // Board changed! Hide arrow immediately and let move animation finish cleanly
+                        if (sqDiff > 12.0f) {
                             arrowBoardFingerprint = null
                             withContext(Dispatchers.Main) {
                                 arrowOverlay.bestMoveUci = null
                                 arrowOverlay.evalText = "Reading..."
                             }
-                            delay(450L)
+                            delay(350L)
                         } else {
-                            delay(250L)
+                            delay(200L)
                         }
                         continue
                     }
@@ -347,36 +344,27 @@ class ChessOverlayService : Service() {
                     val pos = detector.detectNewPositionIfSettled(boardBmp, whiteOnBottom)
                     boardBmp.recycle()
                     if (pos != null) {
-                        val mySide = if (whiteOnBottom) 'w' else 'b'
-                        if (pos.sideToMove != mySide) {
-                            withContext(Dispatchers.Main) {
-                                arrowOverlay.bestMoveUci = null
-                                arrowOverlay.evalText = "Enemy turn..."
-                            }
-                        } else {
-                            withContext(Dispatchers.Main) { arrowOverlay.evalText = "Thinking..." }
-                            val result = stockfish.analyze(pos.fen, thinkTimeMs)
-                            withContext(Dispatchers.Main) {
-                                if (result != null) {
-                                    arrowOverlay.bestMoveUci = result.bestMove
-                                    arrowOverlay.evalText = "${result.bestMove} (${result.formatEval()})"
-                                } else {
-                                    arrowOverlay.evalText = "Retrying..."
-                                    detector.resetTracking()
-                                }
-                            }
+                        withContext(Dispatchers.Main) { arrowOverlay.evalText = "Thinking..." }
+                        val result = stockfish.analyze(pos.fen, thinkTimeMs)
+                        withContext(Dispatchers.Main) {
                             if (result != null) {
-                                // Wait briefly for arrow to render, then record fingerprint WITH arrow
-                                delay(220L)
-                                captureBoardBitmap()?.let { afterArrow ->
-                                    arrowBoardFingerprint = boardFingerprint(afterArrow)
-                                    afterArrow.recycle()
-                                }
+                                arrowOverlay.bestMoveUci = result.bestMove
+                                arrowOverlay.evalText = "${result.bestMove} (${result.formatEval()})"
+                            } else {
+                                arrowOverlay.evalText = "Retrying..."
+                                detector.resetTracking()
+                            }
+                        }
+                        if (result != null) {
+                            delay(220L)
+                            captureBoardBitmap()?.let { afterArrow ->
+                                arrowBoardFingerprint = boardFingerprint(afterArrow)
+                                afterArrow.recycle()
                             }
                         }
                     }
                 }
-                delay(300L)
+                delay(180L)
             }
         }
     }
@@ -412,10 +400,28 @@ class ChessOverlayService : Service() {
         }
     }
 
-    private fun fingerprintDiff(a: FloatArray, b: FloatArray): Float {
-        var sum = 0f
-        for (i in a.indices) sum += abs(a[i] - b[i])
-        return sum / a.size
+    /**
+     * Computes the maximum per-square (4x4 block in 32x32) average luma diff across all 64 squares.
+     * Detects single-pawn moves reliably without being diluted by the 62 unchanged squares.
+     */
+    private fun maxSquareDiff(a: FloatArray, b: FloatArray): Float {
+        var maxDiff = 0f
+        for (sr in 0 until 8) {
+            for (sc in 0 until 8) {
+                var sum = 0f
+                val y0 = sr * 4
+                val x0 = sc * 4
+                for (dy in 0 until 4) {
+                    val rowOff = (y0 + dy) * 32 + x0
+                    for (dx in 0 until 4) {
+                        sum += abs(a[rowOff + dx] - b[rowOff + dx])
+                    }
+                }
+                val sqMean = sum / 16f
+                if (sqMean > maxDiff) maxDiff = sqMean
+            }
+        }
+        return maxDiff
     }
 
     private fun copyLatestFullScreen(): Bitmap? = synchronized(frameLock) {
