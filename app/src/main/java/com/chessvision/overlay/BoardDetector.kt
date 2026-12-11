@@ -243,7 +243,7 @@ class BoardDetector {
             }
         }
 
-        if (bestScore < 4.5f) return null
+        if (bestScore < 3.0f) return null
 
         // Stage 3: Two-pass coarse-to-fine snap around best (left, top, size)
         var rLeft = bestLeft
@@ -365,29 +365,16 @@ class BoardDetector {
         var lightSum = 0f
         var darkSum = 0f
 
+        // Sample the 4 corners of each square (avoids chess pieces in the center of squares!)
         for (r in 0 until 8) {
-            val y0 = (top + (r + 0.12f) * sq).toInt().coerceIn(0, sh - 1)
-            val y1 = (top + (r + 0.88f) * sq).toInt().coerceIn(y0 + 1, sh)
+            val ya = (top + (r + 0.14f) * sq).toInt().coerceIn(0, sh - 1)
+            val yb = (top + (r + 0.86f) * sq).toInt().coerceIn(0, sh - 1)
+            val rowA = ya * sw
+            val rowB = yb * sw
             for (c in 0 until 8) {
-                val x0 = (left + (c + 0.12f) * sq).toInt().coerceIn(0, sw - 1)
-                val x1 = (left + (c + 0.88f) * sq).toInt().coerceIn(x0 + 1, sw)
-
-                var sum = 0f
-                var count = 0
-                val yStep = max(1, (y1 - y0) / 3)
-                val xStep = max(1, (x1 - x0) / 3)
-                var y = y0
-                while (y < y1) {
-                    val rowOff = y * sw
-                    var x = x0
-                    while (x < x1) {
-                        sum += luma[rowOff + x]
-                        count++
-                        x += xStep
-                    }
-                    y += yStep
-                }
-                val mean = if (count > 0) sum / count else 0f
+                val xa = (left + (c + 0.14f) * sq).toInt().coerceIn(0, sw - 1)
+                val xb = (left + (c + 0.86f) * sq).toInt().coerceIn(0, sw - 1)
+                val mean = (luma[rowA + xa] + luma[rowA + xb] + luma[rowB + xa] + luma[rowB + xb]) * 0.25f
                 means[r * 8 + c] = mean
                 if ((r + c) % 2 == 0) lightSum += mean else darkSum += mean
             }
@@ -396,7 +383,7 @@ class BoardDetector {
         val lightMean = lightSum / 32f
         val darkMean = darkSum / 32f
         val contrast = abs(lightMean - darkMean)
-        if (contrast < 5.5f) return -100f
+        if (contrast < 4.0f) return -100f
 
         var adjDiffSum = 0f
         var adjCount = 0

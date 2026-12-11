@@ -10,10 +10,13 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Shader
+import android.view.MotionEvent
 import android.view.View
 import android.view.animation.DecelerateInterpolator
 import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.max
 import kotlin.math.sin
 
 class ArrowOverlayView(context: Context) : View(context) {
@@ -29,6 +32,11 @@ class ArrowOverlayView(context: Context) : View(context) {
 
     var showEvalBar: Boolean = true
         set(value) { field = value; invalidate() }
+
+    var alignMode: Boolean = false
+        set(value) { field = value; invalidate() }
+
+    var onBoardRectAdjusted: ((RectF) -> Unit)? = null
 
     private var arrowProgress: Float = 1f
     private var arrowAnimator: ValueAnimator? = null
@@ -72,6 +80,55 @@ class ArrowOverlayView(context: Context) : View(context) {
     var evalText: String? = null
         set(value) { field = value; invalidate() }
 
+    private var dragMode = 0 // 0=none, 1=move, 2=resize
+    private var lastTouchX = 0f
+    private var lastTouchY = 0f
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (!alignMode) return false
+        val x = event.x
+        val y = event.y
+        when (event.action) {
+            MotionEvent.ACTION_DOWN -> {
+                val distCorner = hypot((x - boardRect.right).toDouble(), (y - boardRect.bottom).toDouble()).toFloat()
+                dragMode = when {
+                    distCorner < 90f -> 2
+                    boardRect.contains(x, y) -> 1
+                    else -> 0
+                }
+                lastTouchX = x
+                lastTouchY = y
+                return dragMode != 0
+            }
+            MotionEvent.ACTION_MOVE -> {
+                val dx = x - lastTouchX
+                val dy = y - lastTouchY
+                if (dragMode == 1) {
+                    val w = boardRect.width()
+                    val h = boardRect.height()
+                    val newLeft = (boardRect.left + dx).coerceIn(0f, (width - w).coerceAtLeast(0f))
+                    val newTop = (boardRect.top + dy).coerceIn(0f, (height - h).coerceAtLeast(0f))
+                    boardRect = RectF(newLeft, newTop, newLeft + w, newTop + h)
+                    onBoardRectAdjusted?.invoke(RectF(boardRect))
+                } else if (dragMode == 2) {
+                    val delta = (dx + dy) * 0.5f
+                    val maxS = max(240f, kotlin.math.min(width - boardRect.left, height - boardRect.top))
+                    val newS = (boardRect.width() + delta).coerceIn(200f, maxS)
+                    boardRect = RectF(boardRect.left, boardRect.top, boardRect.left + newS, boardRect.top + newS)
+                    onBoardRectAdjusted?.invoke(RectF(boardRect))
+                }
+                lastTouchX = x
+                lastTouchY = y
+                return dragMode != 0
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                dragMode = 0
+                return true
+            }
+        }
+        return false
+    }
+
     private fun animateArrowIn() {
         arrowAnimator?.cancel()
         arrowProgress = 0.05f
@@ -86,21 +143,35 @@ class ArrowOverlayView(context: Context) : View(context) {
         }
     }
 
-    // Subtle lavender-violet corner brackets
     private val bracketPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.argb(175, 168, 85, 247)
         style = Paint.Style.STROKE
         strokeWidth = 6f
         strokeCap = Paint.Cap.ROUND
     }
+    private val alignFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(40, 236, 72, 153)
+        style = Paint.Style.FILL
+    }
+    private val alignGridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(120, 244, 114, 182)
+        style = Paint.Style.STROKE
+        strokeWidth = 2f
+    }
+    private val alignBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(235, 236, 72, 153)
+        style = Paint.Style.STROKE
+        strokeWidth = 6f
+    }
+    private val alignHandlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#EC4899")
+        style = Paint.Style.FILL
+    }
 
-    // Source square soft yellow highlight (matches reference screenshot)
     private val fromSquarePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.argb(115, 254, 240, 138)
         style = Paint.Style.FILL
     }
-
-    // Source origin pink dot + concentric ring
     private val originDotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.argb(235, 236, 72, 153)
         style = Paint.Style.FILL
@@ -110,8 +181,6 @@ class ArrowOverlayView(context: Context) : View(context) {
         style = Paint.Style.STROKE
         strokeWidth = 4f
     }
-
-    // Destination crosshair reticle (matches reference screenshot)
     private val reticleOuterPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.argb(135, 165, 180, 252)
         style = Paint.Style.STROKE
@@ -127,8 +196,6 @@ class ArrowOverlayView(context: Context) : View(context) {
         color = Color.argb(210, 165, 180, 252)
         style = Paint.Style.FILL
     }
-
-    // #1 Primary Pink -> Violet outlined arrow (matches reference screenshot)
     private val primaryOutlinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.argb(215, 107, 33, 168)
         style = Paint.Style.STROKE
@@ -150,8 +217,6 @@ class ArrowOverlayView(context: Context) : View(context) {
         strokeWidth = 4f
         strokeJoin = Paint.Join.ROUND
     }
-
-    // #2 Dashed orange alt arrow (matches reference screenshot)
     private val altLinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.argb(215, 249, 115, 22)
         style = Paint.Style.STROKE
@@ -166,8 +231,6 @@ class ArrowOverlayView(context: Context) : View(context) {
         strokeJoin = Paint.Join.ROUND
         strokeWidth = 9f
     }
-
-    // Eval bar paints
     private val evalDarkPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.argb(225, 15, 23, 42)
         style = Paint.Style.FILL
@@ -186,8 +249,6 @@ class ArrowOverlayView(context: Context) : View(context) {
         style = Paint.Style.STROKE
         strokeWidth = 2.5f
     }
-
-    // Eval pill badge
     private val badgeBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.argb(232, 11, 17, 32)
         style = Paint.Style.FILL
@@ -209,10 +270,24 @@ class ArrowOverlayView(context: Context) : View(context) {
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
+
+        if (alignMode) {
+            canvas.drawRect(boardRect, alignFillPaint)
+            val sqW = boardRect.width() / 8f
+            val sqH = boardRect.height() / 8f
+            for (i in 1..7) {
+                canvas.drawLine(boardRect.left + i * sqW, boardRect.top, boardRect.left + i * sqW, boardRect.bottom, alignGridPaint)
+                canvas.drawLine(boardRect.left, boardRect.top + i * sqH, boardRect.right, boardRect.top + i * sqH, alignGridPaint)
+            }
+            canvas.drawRect(boardRect, alignBorderPaint)
+            canvas.drawCircle(boardRect.right, boardRect.bottom, 26f, alignHandlePaint)
+            drawBadge(canvas, "Drag box to fit • Drag corner • Tap Lock")
+            return
+        }
+
         drawCornerBrackets(canvas, boardRect)
         if (showEvalBar) drawEvalBar(canvas)
 
-        // Draw #2 dashed orange line underneath
         val alt = secondMoveUci
         if (showAltArrow && alt != null && alt.length >= 4 && alt != bestMoveUci) {
             val from = uciSquareToScreenRect(alt.substring(0, 2))
@@ -222,7 +297,6 @@ class ArrowOverlayView(context: Context) : View(context) {
             }
         }
 
-        // Draw #1 pink->violet outlined arrow + target reticle
         val move = bestMoveUci
         if (move != null && move.length >= 4) {
             val from = uciSquareToScreenRect(move.substring(0, 2))
@@ -242,31 +316,36 @@ class ArrowOverlayView(context: Context) : View(context) {
 
         val label = evalText
         if (!label.isNullOrBlank()) {
-            val textWidth = badgeTextPaint.measureText(label)
-            val dotSpace = 26f
-            val padH = 20f
-            val badgeH = 54f
-            val topY = (boardRect.top - badgeH - 12f).coerceAtLeast(80f)
-            val badgeRect = RectF(
-                boardRect.left,
-                topY,
-                boardRect.left + padH + dotSpace + textWidth + padH,
-                topY + badgeH
-            )
-            badgeDotPaint.color = when {
-                bestMoveUci != null -> Color.parseColor("#EC4899")
-                label.contains("Thinking", true) || label.contains("Reading", true) || label.contains("Finding", true) ->
-                    Color.parseColor("#F59E0B")
-                label.contains("Error", true) -> Color.parseColor("#EF4444")
-                else -> Color.parseColor("#64748B")
-            }
-            canvas.drawRoundRect(badgeRect, 27f, 27f, badgeBgPaint)
-            canvas.drawRoundRect(badgeRect, 27f, 27f, badgeStrokePaint)
-            canvas.drawCircle(badgeRect.left + padH + 6f, badgeRect.centerY(), 7f, badgeDotPaint)
-            val fm = badgeTextPaint.fontMetrics
-            val baseline = badgeRect.centerY() - (fm.ascent + fm.descent) / 2f
-            canvas.drawText(label, badgeRect.left + padH + dotSpace, baseline, badgeTextPaint)
+            drawBadge(canvas, label)
         }
+    }
+
+    private fun drawBadge(canvas: Canvas, label: String) {
+        val textWidth = badgeTextPaint.measureText(label)
+        val dotSpace = 26f
+        val padH = 20f
+        val badgeH = 54f
+        val topY = (boardRect.top - badgeH - 12f).coerceAtLeast(80f)
+        val badgeRect = RectF(
+            boardRect.left,
+            topY,
+            boardRect.left + padH + dotSpace + textWidth + padH,
+            topY + badgeH
+        )
+        badgeDotPaint.color = when {
+            alignMode -> Color.parseColor("#EC4899")
+            bestMoveUci != null -> Color.parseColor("#EC4899")
+            label.contains("Thinking", true) || label.contains("Reading", true) || label.contains("Finding", true) ->
+                Color.parseColor("#F59E0B")
+            label.contains("Error", true) -> Color.parseColor("#EF4444")
+            else -> Color.parseColor("#64748B")
+        }
+        canvas.drawRoundRect(badgeRect, 27f, 27f, badgeBgPaint)
+        canvas.drawRoundRect(badgeRect, 27f, 27f, badgeStrokePaint)
+        canvas.drawCircle(badgeRect.left + padH + 6f, badgeRect.centerY(), 7f, badgeDotPaint)
+        val fm = badgeTextPaint.fontMetrics
+        val baseline = badgeRect.centerY() - (fm.ascent + fm.descent) / 2f
+        canvas.drawText(label, badgeRect.left + padH + dotSpace, baseline, badgeTextPaint)
     }
 
     private fun drawOriginRing(canvas: Canvas, cx: Float, cy: Float, radius: Float) {

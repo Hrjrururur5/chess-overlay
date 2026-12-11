@@ -51,6 +51,8 @@ class ChessOverlayService : Service() {
 
     private lateinit var windowManager: WindowManager
     private lateinit var arrowOverlay: ArrowOverlayView
+    private lateinit var arrowParams: WindowManager.LayoutParams
+    private var manualBoardLocked = false
     private lateinit var hudView: View
     private var statusDot: View? = null
     private var hudMiniEval: TextView? = null
@@ -209,7 +211,7 @@ class ChessOverlayService : Service() {
             this.boardRect = RectF(this@ChessOverlayService.boardRect)
             this.whiteOnBottom = this@ChessOverlayService.whiteOnBottom
         }
-        val arrowParams = WindowManager.LayoutParams(
+        arrowParams = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
@@ -239,7 +241,41 @@ class ChessOverlayService : Service() {
         windowManager.addView(hudView, hudParams)
 
         val btnStart = hudView.findViewById<TextView>(R.id.btnStart)
+        val btnFit = hudView.findViewById<TextView>(R.id.btnFit)
         val btnMenu = hudView.findViewById<TextView>(R.id.btnMenu)
+
+        arrowOverlay.onBoardRectAdjusted = { rect ->
+            boardRect = RectF(rect)
+        }
+
+        btnFit.setOnClickListener {
+            val entering = !arrowOverlay.alignMode
+            arrowOverlay.alignMode = entering
+            if (entering) {
+                btnFit.text = "Lock"
+                btnFit.setTextColor(Color.parseColor("#10B981"))
+                arrowParams.flags = arrowParams.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+                windowManager.updateViewLayout(arrowOverlay, arrowParams)
+                if (running) {
+                    scanJob?.cancel()
+                    arrowOverlay.bestMoveUci = null
+                    arrowOverlay.secondMoveUci = null
+                }
+            } else {
+                btnFit.text = "Fit"
+                btnFit.setTextColor(Color.parseColor("#F472B6"))
+                arrowParams.flags = arrowParams.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                windowManager.updateViewLayout(arrowOverlay, arrowParams)
+                manualBoardLocked = true
+                if (running) {
+                    detector.resetTracking()
+                    arrowBoardFingerprint = null
+                    startAutoLoop()
+                } else {
+                    arrowOverlay.evalText = "Box locked — tap Start"
+                }
+            }
+        }
         val btnRescan = hudView.findViewById<TextView>(R.id.btnRescan)
         val btnClose = hudView.findViewById<TextView>(R.id.btnClose)
         val drawer = hudView.findViewById<LinearLayout>(R.id.hudDrawer)
@@ -419,8 +455,25 @@ class ChessOverlayService : Service() {
                 return@launch
             }
 
-            // Step 1: Auto-detect board & side once on Start
+            // Step 1: Use manually locked box if set, otherwise auto-detect board & side once on Start
             var ready = false
+            if (manualBoardLocked) {
+                val crop = captureBoardBitmap()
+                if (crop != null) {
+                    whiteOnBottom = detectWhiteOnBottom(crop)
+                    detector.calibrateFromStartPosition(crop, whiteOnBottom)
+                    crop.recycle()
+                    withContext(Dispatchers.Main) {
+                        arrowOverlay.boardRect = RectF(boardRect)
+                        arrowOverlay.whiteOnBottom = whiteOnBottom
+                        arrowOverlay.evalText = if (whiteOnBottom) "White ready" else "Black ready"
+                        hudView.findViewById<TextView>(R.id.btnHudFlipSide)?.text =
+                            if (whiteOnBottom) "Side: W" else "Side: B"
+                        setDotColor("#10B981")
+                    }
+                    ready = true
+                }
+            }
             while (isActive && running && !ready) {
                 val full = copyLatestFullScreen()
                 if (full != null) {
