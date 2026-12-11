@@ -10,12 +10,15 @@ import java.io.BufferedWriter
 import java.io.File
 import java.io.InputStreamReader
 import java.io.OutputStreamWriter
+import kotlin.math.exp
 
 data class EngineResult(
     val bestMove: String,
+    val secondMove: String?,
     val ponder: String?,
     val evalCp: Int?,
-    val mateIn: Int?
+    val mateIn: Int?,
+    val depth: Int
 ) {
     fun formatEval(): String = when {
         mateIn != null -> if (mateIn > 0) "M$mateIn" else "-M${-mateIn}"
@@ -24,6 +27,21 @@ data class EngineResult(
             if (pawns >= 0) String.format("+%.1f", pawns) else String.format("%.1f", pawns)
         }
         else -> "--"
+    }
+
+    /**
+     * Converts Stockfish's side-to-move score into White's advantage fraction in [0.02f, 0.98f]
+     * for the vertical eval bar.
+     */
+    fun whiteAdvantageFraction(sideToMove: Char): Float {
+        val sign = if (sideToMove == 'w') 1 else -1
+        mateIn?.let { m ->
+            val whiteMate = m * sign
+            return if (whiteMate > 0) 0.98f else 0.02f
+        }
+        val cp = (evalCp ?: 0) * sign
+        val prob = 1.0 / (1.0 + exp(-cp / 320.0))
+        return prob.toFloat().coerceIn(0.03f, 0.97f)
     }
 }
 
@@ -66,6 +84,8 @@ class StockfishEngine(private val context: Context) {
 
             var lastCp: Int? = null
             var lastMate: Int? = null
+            var lastDepth = 0
+            var secondMove: String? = null
             val r = reader ?: return null
             val deadline = System.currentTimeMillis() + moveTimeMs + 3000L
 
@@ -73,11 +93,28 @@ class StockfishEngine(private val context: Context) {
                 val line = r.readLine() ?: break
                 if (line.startsWith("info ") && line.contains(" score ")) {
                     val tokens = line.split(" ")
-                    val scoreIdx = tokens.indexOf("score")
-                    if (scoreIdx != -1 && scoreIdx + 2 < tokens.size) {
-                        when (tokens[scoreIdx + 1]) {
-                            "cp" -> { lastCp = tokens[scoreIdx + 2].toIntOrNull(); lastMate = null }
-                            "mate" -> { lastMate = tokens[scoreIdx + 2].toIntOrNull(); lastCp = null }
+                    val mpvIdx = tokens.indexOf("multipv")
+                    val mpv = if (mpvIdx != -1 && mpvIdx + 1 < tokens.size) {
+                        tokens[mpvIdx + 1].toIntOrNull() ?: 1
+                    } else 1
+
+                    if (mpv == 1) {
+                        val depthIdx = tokens.indexOf("depth")
+                        if (depthIdx != -1 && depthIdx + 1 < tokens.size) {
+                            tokens[depthIdx + 1].toIntOrNull()?.let { lastDepth = it }
+                        }
+                        val scoreIdx = tokens.indexOf("score")
+                        if (scoreIdx != -1 && scoreIdx + 2 < tokens.size) {
+                            when (tokens[scoreIdx + 1]) {
+                                "cp" -> { lastCp = tokens[scoreIdx + 2].toIntOrNull(); lastMate = null }
+                                "mate" -> { lastMate = tokens[scoreIdx + 2].toIntOrNull(); lastCp = null }
+                            }
+                        }
+                    } else if (mpv == 2) {
+                        val pvIdx = tokens.indexOf("pv")
+                        if (pvIdx != -1 && pvIdx + 1 < tokens.size) {
+                            val cand = tokens[pvIdx + 1]
+                            if (cand.length >= 4) secondMove = cand
                         }
                     }
                 } else if (line.startsWith("bestmove ")) {
@@ -85,7 +122,8 @@ class StockfishEngine(private val context: Context) {
                     val best = parts.getOrNull(1) ?: return null
                     if (best == "(none)" || best.length < 4) return null
                     val ponder = if (parts.getOrNull(2) == "ponder") parts.getOrNull(3) else null
-                    return EngineResult(best, ponder, lastCp, lastMate)
+                    val alt = secondMove?.takeIf { it != best }
+                    return EngineResult(best, alt, ponder, lastCp, lastMate, lastDepth)
                 }
             }
             null
@@ -109,6 +147,7 @@ class StockfishEngine(private val context: Context) {
             sendCommand("setoption name Threads value 2")
             sendCommand("setoption name Hash value 64")
             sendCommand("setoption name Skill Level value 20")
+            sendCommand("setoption name MultiPV value 2")
             sendCommand("isready")
             if (!waitForToken("readyok", 3000)) { stopInternal(); return false }
             true

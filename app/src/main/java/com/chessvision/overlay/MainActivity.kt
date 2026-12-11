@@ -5,11 +5,13 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Color
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.view.View
 import android.widget.Button
 import android.widget.SeekBar
 import android.widget.TextView
@@ -21,7 +23,9 @@ import java.io.File
 
 class MainActivity : AppCompatActivity() {
 
-    private lateinit var tvStatus: TextView
+    private lateinit var tvStatusOverlay: TextView
+    private lateinit var tvStatusEngine: TextView
+    private lateinit var tvStatusModel: TextView
     private lateinit var tvThinkTime: TextView
     private lateinit var seekThinkTime: SeekBar
     private lateinit var btnOverlayPermission: Button
@@ -43,7 +47,7 @@ class MainActivity : AppCompatActivity() {
                 putExtra(ChessOverlayService.EXTRA_THINK_TIME_MS, thinkTimeMs)
             }
             ContextCompat.startForegroundService(this, serviceIntent)
-            Toast.makeText(this, "Overlay started! Open your chess app.", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Overlay active — open your chess app!", Toast.LENGTH_SHORT).show()
         } else {
             Toast.makeText(this, "Screen capture permission is required.", Toast.LENGTH_SHORT).show()
         }
@@ -53,7 +57,9 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
 
-        tvStatus = findViewById(R.id.tvStatus)
+        tvStatusOverlay = findViewById(R.id.tvStatusOverlay)
+        tvStatusEngine = findViewById(R.id.tvStatusEngine)
+        tvStatusModel = findViewById(R.id.tvStatusModel)
         tvThinkTime = findViewById(R.id.tvThinkTime)
         seekThinkTime = findViewById(R.id.seekThinkTime)
         btnOverlayPermission = findViewById(R.id.btnOverlayPermission)
@@ -69,11 +75,15 @@ class MainActivity : AppCompatActivity() {
         seekThinkTime.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
                 thinkTimeMs = 200L + (progress * 100L)
-                tvThinkTime.text = "Stockfish Think Time: ${thinkTimeMs} ms"
+                tvThinkTime.text = "${thinkTimeMs} ms"
             }
             override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
             override fun onStopTrackingTouch(seekBar: SeekBar?) = Unit
         })
+
+        findViewById<TextView>(R.id.chipFast).setOnClickListener { seekThinkTime.progress = 2 }
+        findViewById<TextView>(R.id.chipBalanced).setOnClickListener { seekThinkTime.progress = 6 }
+        findViewById<TextView>(R.id.chipDeep).setOnClickListener { seekThinkTime.progress = 13 }
 
         btnOverlayPermission.setOnClickListener {
             if (!Settings.canDrawOverlays(this)) {
@@ -89,7 +99,7 @@ class MainActivity : AppCompatActivity() {
 
         btnLaunchOverlay.setOnClickListener {
             if (!Settings.canDrawOverlays(this)) {
-                Toast.makeText(this, "Please grant Display Over Other Apps first.", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "Grant Display Over Other Apps first.", Toast.LENGTH_SHORT).show()
                 return@setOnClickListener
             }
             val projectionManager =
@@ -107,11 +117,29 @@ class MainActivity : AppCompatActivity() {
         val overlayOk = Settings.canDrawOverlays(this)
         val stockfishBinary = File(applicationInfo.nativeLibraryDir, "libstockfish.so")
         val engineOk = stockfishBinary.exists() && stockfishBinary.canExecute()
-
-        tvStatus.text = buildString {
-            appendLine("Display Over Apps: ${if (overlayOk) "GRANTED" else "NOT GRANTED"}")
-            append("Stockfish Binary: ${if (engineOk) "READY (libstockfish.so)" else "MISSING (see README)"}")
+        val modelOk = try {
+            assets.open("chess-tiles-v2.onnx").use { true }
+        } catch (_: Exception) {
+            false
         }
+
+        setPillStatus(tvStatusOverlay, "Display Over Apps", overlayOk, "Granted", "Required")
+        setPillStatus(tvStatusEngine, "Stockfish 19 ARM64", engineOk, "Ready", "Missing")
+        setPillStatus(tvStatusModel, "Fenshot ONNX CNN", modelOk, "Loaded", "Missing")
+
+        btnOverlayPermission.visibility = if (overlayOk) View.GONE else View.VISIBLE
         btnLaunchOverlay.isEnabled = overlayOk
+        btnLaunchOverlay.alpha = if (overlayOk) 1.0f else 0.45f
+    }
+
+    private fun setPillStatus(
+        view: TextView,
+        label: String,
+        ok: Boolean,
+        okText: String,
+        failText: String
+    ) {
+        view.text = if (ok) "●  $label — $okText" else "○  $label — $failText"
+        view.setTextColor(Color.parseColor(if (ok) "#34D399" else "#F87171"))
     }
 }

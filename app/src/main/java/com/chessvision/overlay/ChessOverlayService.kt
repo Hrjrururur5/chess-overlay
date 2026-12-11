@@ -12,6 +12,7 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.RectF
+import android.graphics.drawable.GradientDrawable
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.media.ImageReader
@@ -47,6 +48,7 @@ class ChessOverlayService : Service() {
     private lateinit var windowManager: WindowManager
     private lateinit var arrowOverlay: ArrowOverlayView
     private lateinit var hudView: View
+    private var statusDot: View? = null
 
     private var mediaProjection: MediaProjection? = null
     private var virtualDisplay: VirtualDisplay? = null
@@ -120,6 +122,7 @@ class ChessOverlayService : Service() {
                         !modelOk -> "ONNX Model Error"
                         else -> "Tap Start on board"
                     }
+                    setDotColor(if (sfOk && modelOk) "#10B981" else "#EF4444")
                 }
             }
         } else {
@@ -212,6 +215,7 @@ class ChessOverlayService : Service() {
         windowManager.addView(arrowOverlay, arrowParams)
 
         hudView = LayoutInflater.from(this).inflate(R.layout.layout_floating_hud, null)
+        statusDot = hudView.findViewById(R.id.statusDot)
         val hudParams = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -222,6 +226,7 @@ class ChessOverlayService : Service() {
         windowManager.addView(hudView, hudParams)
 
         val btnStart = hudView.findViewById<TextView>(R.id.btnStart)
+        val btnRescan = hudView.findViewById<TextView>(R.id.btnRescan)
         val btnClose = hudView.findViewById<TextView>(R.id.btnClose)
 
         btnStart.setOnTouchListener(object : View.OnTouchListener {
@@ -254,7 +259,26 @@ class ChessOverlayService : Service() {
             }
         })
 
+        // 1-tap force re-scan (handy after takebacks or manual board jumps)
+        btnRescan.setOnClickListener {
+            if (running) {
+                arrowBoardFingerprint = null
+                detector.resetTracking()
+                arrowOverlay.bestMoveUci = null
+                arrowOverlay.secondMoveUci = null
+                arrowOverlay.evalText = "Rescanning..."
+                setDotColor("#F59E0B")
+            }
+        }
+
         btnClose.setOnClickListener { stopSelf() }
+    }
+
+    private fun setDotColor(hex: String) {
+        val bg = statusDot?.background
+        if (bg is GradientDrawable) {
+            bg.setColor(Color.parseColor(hex))
+        }
     }
 
     private fun toggleStart(btnStart: TextView) {
@@ -263,16 +287,21 @@ class ChessOverlayService : Service() {
             btnStart.text = "Stop"
             btnStart.setTextColor(Color.parseColor("#F87171"))
             arrowOverlay.bestMoveUci = null
+            arrowOverlay.secondMoveUci = null
+            arrowOverlay.whiteAdvantage = null
             arrowOverlay.evalText = "Finding board..."
+            setDotColor("#F59E0B")
             arrowBoardFingerprint = null
             detector.resetTracking()
             startAutoLoop()
         } else {
             btnStart.text = "Start"
-            btnStart.setTextColor(Color.parseColor("#22C55E"))
+            btnStart.setTextColor(Color.parseColor("#10B981"))
             scanJob?.cancel()
             arrowOverlay.bestMoveUci = null
+            arrowOverlay.secondMoveUci = null
             arrowOverlay.evalText = "Paused"
+            setDotColor("#64748B")
             arrowBoardFingerprint = null
         }
     }
@@ -281,7 +310,10 @@ class ChessOverlayService : Service() {
         scanJob?.cancel()
         scanJob = serviceScope.launch {
             if (!detector.initModel(this@ChessOverlayService)) {
-                withContext(Dispatchers.Main) { arrowOverlay.evalText = "ONNX Model Error" }
+                withContext(Dispatchers.Main) {
+                    arrowOverlay.evalText = "ONNX Model Error"
+                    setDotColor("#EF4444")
+                }
                 return@launch
             }
 
@@ -308,6 +340,7 @@ class ChessOverlayService : Service() {
                                 arrowOverlay.boardRect = RectF(overlayRect)
                                 arrowOverlay.whiteOnBottom = whiteOnBottom
                                 arrowOverlay.evalText = if (whiteOnBottom) "White ready" else "Black ready"
+                                setDotColor("#10B981")
                             }
                             ready = true
                         }
@@ -317,7 +350,7 @@ class ChessOverlayService : Service() {
                 if (!ready) delay(350L)
             }
 
-            // Step 2: chessSF-style watch loop — trigger Stockfish whenever the board changes
+            // Step 2: Watch for moves; only run Stockfish on your turn after enemy moves
             while (isActive && running) {
                 val boardBmp = captureBoardBitmap()
                 if (boardBmp != null) {
@@ -325,14 +358,15 @@ class ChessOverlayService : Service() {
                     val prevArrowFp = arrowBoardFingerprint
 
                     if (prevArrowFp != null) {
-                        // Per-square change check: moving even 1 pawn changes 2 squares by ~25-120 luma
                         val sqDiff = maxSquareDiff(fp, prevArrowFp)
                         boardBmp.recycle()
                         if (sqDiff > 12.0f) {
                             arrowBoardFingerprint = null
                             withContext(Dispatchers.Main) {
                                 arrowOverlay.bestMoveUci = null
+                                arrowOverlay.secondMoveUci = null
                                 arrowOverlay.evalText = "Reading..."
+                                setDotColor("#F59E0B")
                             }
                             delay(350L)
                         } else {
@@ -344,22 +378,40 @@ class ChessOverlayService : Service() {
                     val pos = detector.detectNewPositionIfSettled(boardBmp, whiteOnBottom)
                     boardBmp.recycle()
                     if (pos != null) {
-                        withContext(Dispatchers.Main) { arrowOverlay.evalText = "Thinking..." }
-                        val result = stockfish.analyze(pos.fen, thinkTimeMs)
-                        withContext(Dispatchers.Main) {
-                            if (result != null) {
-                                arrowOverlay.bestMoveUci = result.bestMove
-                                arrowOverlay.evalText = "${result.bestMove} (${result.formatEval()})"
-                            } else {
-                                arrowOverlay.evalText = "Retrying..."
-                                detector.resetTracking()
+                        val mySide = if (whiteOnBottom) 'w' else 'b'
+                        if (pos.sideToMove != mySide) {
+                            withContext(Dispatchers.Main) {
+                                arrowOverlay.bestMoveUci = null
+                                arrowOverlay.secondMoveUci = null
+                                arrowOverlay.evalText = "Enemy turn..."
+                                setDotColor("#64748B")
                             }
-                        }
-                        if (result != null) {
-                            delay(220L)
-                            captureBoardBitmap()?.let { afterArrow ->
-                                arrowBoardFingerprint = boardFingerprint(afterArrow)
-                                afterArrow.recycle()
+                        } else {
+                            withContext(Dispatchers.Main) {
+                                arrowOverlay.evalText = "Thinking..."
+                                setDotColor("#F59E0B")
+                            }
+                            val result = stockfish.analyze(pos.fen, thinkTimeMs)
+                            withContext(Dispatchers.Main) {
+                                if (result != null) {
+                                    arrowOverlay.bestMoveUci = result.bestMove
+                                    arrowOverlay.secondMoveUci = result.secondMove
+                                    arrowOverlay.whiteAdvantage = result.whiteAdvantageFraction(mySide)
+                                    val dTag = if (result.depth > 0) "  d${result.depth}" else ""
+                                    arrowOverlay.evalText = "${result.bestMove}  ${result.formatEval()}$dTag"
+                                    setDotColor("#10B981")
+                                } else {
+                                    arrowOverlay.evalText = "Retrying..."
+                                    setDotColor("#F59E0B")
+                                    detector.resetTracking()
+                                }
+                            }
+                            if (result != null) {
+                                delay(220L)
+                                captureBoardBitmap()?.let { afterArrow ->
+                                    arrowBoardFingerprint = boardFingerprint(afterArrow)
+                                    afterArrow.recycle()
+                                }
                             }
                         }
                     }
@@ -400,10 +452,6 @@ class ChessOverlayService : Service() {
         }
     }
 
-    /**
-     * Computes the maximum per-square (4x4 block in 32x32) average luma diff across all 64 squares.
-     * Detects single-pawn moves reliably without being diluted by the 62 unchanged squares.
-     */
     private fun maxSquareDiff(a: FloatArray, b: FloatArray): Float {
         var maxDiff = 0f
         for (sr in 0 until 8) {

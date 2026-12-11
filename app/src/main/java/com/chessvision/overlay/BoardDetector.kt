@@ -32,8 +32,8 @@ class BoardDetector {
 
         // Exact class order from scoriiu/fenshot (packages/fenshot/src/fen.ts)
         private const val LABELS = "1KQRBNPkqrbnp"
+        private const val START_PLACEMENT = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR"
 
-        // Tuned so highlighted last-move / check squares don't get rejected
         private const val MIN_TILE_CONFIDENCE = 0.25f
         private const val MIN_MEAN_CONFIDENCE = 0.60f
         private const val SETTLE_FRAMES = 2
@@ -45,6 +45,7 @@ class BoardDetector {
     private var pendingPlacement: String? = null
     private var pendingFrames: Int = 0
     private var lastEmittedPlacement: String? = null
+    private var lastObservedGrid: Array<CharArray>? = null
 
     @Synchronized
     fun initModel(context: Context): Boolean {
@@ -83,6 +84,7 @@ class BoardDetector {
         pendingPlacement = null
         pendingFrames = 0
         lastEmittedPlacement = null
+        lastObservedGrid = null
     }
 
     fun autoDetectBoardRect(fullScreen: Bitmap): RectF? {
@@ -251,8 +253,10 @@ class BoardDetector {
     }
 
     /**
-     * chessSF-style FEN trigger: whenever the board placement changes and settles,
-     * immediately emit a FEN with sideToMove = mySide (never stalls on "Enemy turn...").
+     * Strict enemy-move invariant:
+     * - After you move (before the enemy moves), 0 enemy pieces appear on new squares -> wait ("Enemy turn...").
+     * - As soon as the enemy moves (normal move, capture, castling, promotion, OR fast instant bot reply),
+     *   at least 1 enemy piece appears on a new square -> emit mySide to trigger Stockfish immediately.
      */
     fun detectNewPositionIfSettled(boardBitmap: Bitmap, whiteOnBottom: Boolean): DetectedPosition? {
         val env = ortEnv ?: return null
@@ -333,16 +337,45 @@ class BoardDetector {
 
         if (pendingFrames < SETTLE_FRAMES) return null
 
-        // chessSF method: always evaluate for the player's side whenever placement changes
         val mySide = if (whiteOnBottom) 'w' else 'b'
+        val enemySide = if (whiteOnBottom) 'b' else 'w'
+        val prevGrid = lastObservedGrid
+
+        val sideToMove: Char = if (prevGrid == null) {
+            // First settled read after Start or Rescan
+            if (placement == START_PLACEMENT && mySide == 'b') 'w' else mySide
+        } else {
+            val enemyAppeared = countEnemyAppeared(prevGrid, grid, mySide)
+            if (enemyAppeared >= 1) mySide else enemySide
+        }
+
         val castling = computeCastling(grid)
-        val fen = "$placement $mySide $castling - 0 1"
+        val fen = "$placement $sideToMove $castling - 0 1"
 
         lastEmittedPlacement = placement
+        lastObservedGrid = Array(8) { r -> grid[r].clone() }
         pendingPlacement = null
         pendingFrames = 0
 
-        return DetectedPosition(fen = fen, sideToMove = mySide)
+        return DetectedPosition(fen = fen, sideToMove = sideToMove)
+    }
+
+    private fun countEnemyAppeared(
+        prev: Array<CharArray>,
+        curr: Array<CharArray>,
+        mySide: Char
+    ): Int {
+        var count = 0
+        for (r in 0 until 8) {
+            for (c in 0 until 8) {
+                val p = prev[r][c]
+                val q = curr[r][c]
+                if (p == q) continue
+                val isEnemyNow = if (mySide == 'w') (q in 'a'..'z') else (q in 'A'..'Z')
+                if (isEnemyNow) count++
+            }
+        }
+        return count
     }
 
     private fun extractTilesInput(boardBitmap: Bitmap): FloatArray {
