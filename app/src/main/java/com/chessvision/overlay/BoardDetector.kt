@@ -139,11 +139,22 @@ class BoardDetector {
         return gridToFenPlacement(grid)
     }
 
+    /**
+     * Universal scale-independent chessboard finder (25% to 100% of screen, portrait or landscape,
+     * any DPI/resolution). Uses 1D gradient-comb periodicity to locate 8x8 grid lines quickly,
+     * verifies with checkerboard parity, and snaps pixel-accurately with coarse-to-fine refinement.
+     */
     fun autoDetectBoardRect(fullScreen: Bitmap): RectF? {
-        val scale = 4
-        val sw = fullScreen.width / scale
-        val sh = fullScreen.height / scale
-        if (sw < 64 || sh < 64) return null
+        val fullW = fullScreen.width
+        val fullH = fullScreen.height
+        val shortSide = min(fullW, fullH)
+        if (shortSide < 128) return null
+
+        // Normalize to ~320px on the shorter side so behavior & speed are identical on 720p, 1080p, 1440p, or tablets
+        val targetShort = 320f
+        val scale = (shortSide / targetShort).coerceAtLeast(1f)
+        val sw = (fullW / scale).toInt().coerceAtLeast(64)
+        val sh = (fullH / scale).toInt().coerceAtLeast(64)
 
         val small = Bitmap.createScaledBitmap(fullScreen, sw, sh, true)
         val pixels = IntArray(sw * sh)
@@ -159,49 +170,90 @@ class BoardDetector {
             luma[i] = 0.299f * r + 0.587f * g + 0.114f * b
         }
 
-        val minSize = (sw * 0.78f).toInt().coerceAtLeast(48)
+        // Stage 1: 1D horizontal & vertical gradient projections
+        val gradX = FloatArray(sw)
+        val gradY = FloatArray(sh)
+        for (y in 1 until sh - 1) {
+            val rowOff = y * sw
+            val upOff = (y - 1) * sw
+            val dnOff = (y + 1) * sw
+            var rowGradSum = 0f
+            for (x in 1 until sw - 1) {
+                gradX[x] += abs(luma[rowOff + x + 1] - luma[rowOff + x - 1])
+                rowGradSum += abs(luma[dnOff + x] - luma[upOff + x])
+            }
+            gradY[y] = rowGradSum
+        }
+
         val maxSize = min(sw, sh)
+        val minSize = (maxSize * 0.28f).toInt().coerceAtLeast(56)
 
         var bestScore = Float.NEGATIVE_INFINITY
         var bestLeft = 0
         var bestTop = 0
         var bestSize = minSize
 
-        val sizeStep = max(2, (maxSize - minSize) / 10)
+        // For each candidate board size (28%..100%), pick top-3 X & top-4 Y periodic comb alignments
+        val sizeStep = max(2, (maxSize - minSize) / 28)
         var size = maxSize
         while (size >= minSize) {
-            val maxLeft = sw - size
-            val leftStep = max(2, maxLeft / 4)
-            val topStep = max(3, (sh - size) / 28)
+            val sq = size / 8f
+            val topXs = findTopCombStarts(gradX, sw, size, sq, 3)
+            val topYs = findTopCombStarts(gradY, sh, size, sq, 4)
 
-            var left = 0
-            while (left <= maxLeft) {
-                var top = 0
-                while (top <= sh - size) {
-                    val score = scoreCheckerboard(luma, sw, sh, left, top, size)
+            for (lx in topXs) {
+                for (ty in topYs) {
+                    val score = scoreCheckerboard(luma, sw, sh, lx, ty, size)
                     if (score > bestScore) {
                         bestScore = score
-                        bestLeft = left
-                        bestTop = top
+                        bestLeft = lx
+                        bestTop = ty
                         bestSize = size
                     }
-                    top += topStep
                 }
-                left += leftStep
             }
             size -= sizeStep
         }
 
-        if (bestScore < 6.0f) return null
+        // Stage 2: Coarse fallback sweep in case a board has very faint interior grid edges
+        if (bestScore < 8.0f) {
+            val fbSizeStep = max(4, (maxSize - minSize) / 14)
+            var fbSize = maxSize
+            while (fbSize >= minSize) {
+                val maxL = sw - fbSize
+                val maxT = sh - fbSize
+                val lStep = max(4, maxL / 8)
+                val tStep = max(4, maxT / 16)
+                var lx = 0
+                while (lx <= maxL) {
+                    var ty = 0
+                    while (ty <= maxT) {
+                        val score = scoreCheckerboard(luma, sw, sh, lx, ty, fbSize)
+                        if (score > bestScore) {
+                            bestScore = score
+                            bestLeft = lx
+                            bestTop = ty
+                            bestSize = fbSize
+                        }
+                        ty += tStep
+                    }
+                    lx += lStep
+                }
+                fbSize -= fbSizeStep
+            }
+        }
 
+        if (bestScore < 4.5f) return null
+
+        // Stage 3: Two-pass coarse-to-fine snap around best (left, top, size)
         var rLeft = bestLeft
         var rTop = bestTop
         var rSize = bestSize
         var rScore = bestScore
 
-        for (ds in -4..4 step 2) {
+        for (ds in -6..6 step 2) {
             val candSize = (bestSize + ds).coerceIn(minSize, maxSize)
-            for (dl in -4..4 step 2) {
+            for (dl in -6..6 step 2) {
                 val candLeft = (bestLeft + dl).coerceIn(0, sw - candSize)
                 for (dt in -6..6 step 2) {
                     val candTop = (bestTop + dt).coerceIn(0, sh - candSize)
@@ -216,15 +268,86 @@ class BoardDetector {
             }
         }
 
-        val l = (rLeft * scale).toFloat().coerceIn(0f, fullScreen.width.toFloat())
-        val t = (rTop * scale).toFloat().coerceIn(0f, fullScreen.height.toFloat())
-        val s = (rSize * scale).toFloat()
+        val fLeft = rLeft
+        val fTop = rTop
+        val fSize = rSize
+        for (ds in -2..2) {
+            val candSize = (fSize + ds).coerceIn(minSize, maxSize)
+            for (dl in -2..2) {
+                val candLeft = (fLeft + dl).coerceIn(0, sw - candSize)
+                for (dt in -2..2) {
+                    val candTop = (fTop + dt).coerceIn(0, sh - candSize)
+                    val score = scoreCheckerboard(luma, sw, sh, candLeft, candTop, candSize)
+                    if (score > rScore) {
+                        rScore = score
+                        rLeft = candLeft
+                        rTop = candTop
+                        rSize = candSize
+                    }
+                }
+            }
+        }
+
+        val l = (rLeft * scale).coerceIn(0f, fullW.toFloat())
+        val t = (rTop * scale).coerceIn(0f, fullH.toFloat())
+        val s = rSize * scale
         return RectF(
             l,
             t,
-            min(l + s, fullScreen.width.toFloat()),
-            min(t + s, fullScreen.height.toFloat())
+            min(l + s, fullW.toFloat()),
+            min(t + s, fullH.toFloat())
         )
+    }
+
+    /**
+     * Finds the top K start positions along a 1D gradient profile where 7 interior grid lines
+     * (start + 1*sq .. start + 7*sq) produce the strongest periodic comb response.
+     */
+    private fun findTopCombStarts(
+        grad: FloatArray,
+        len: Int,
+        boardSize: Int,
+        sq: Float,
+        kCount: Int
+    ): IntArray {
+        val maxStart = (len - boardSize).coerceAtLeast(0)
+        if (maxStart == 0) return intArrayOf(0)
+
+        val scores = FloatArray(maxStart + 1)
+        for (s in 0..maxStart) {
+            var sum = 0f
+            for (k in 1..7) {
+                val idx = (s + k * sq).toInt().coerceIn(0, len - 1)
+                sum += grad[idx]
+            }
+            scores[s] = sum
+        }
+
+        val minSep = max(3, (sq * 0.45f).toInt())
+        val picked = IntArray(kCount)
+        var pickedCount = 0
+        for (n in 0 until kCount) {
+            var bestIdx = -1
+            var bestVal = Float.NEGATIVE_INFINITY
+            for (s in 0..maxStart) {
+                val v = scores[s]
+                if (v <= bestVal) continue
+                var tooClose = false
+                for (p in 0 until pickedCount) {
+                    if (abs(s - picked[p]) < minSep) {
+                        tooClose = true
+                        break
+                    }
+                }
+                if (!tooClose) {
+                    bestVal = v
+                    bestIdx = s
+                }
+            }
+            if (bestIdx == -1) break
+            picked[pickedCount++] = bestIdx
+        }
+        return picked.copyOf(pickedCount)
     }
 
     private fun scoreCheckerboard(
@@ -273,7 +396,7 @@ class BoardDetector {
         val lightMean = lightSum / 32f
         val darkMean = darkSum / 32f
         val contrast = abs(lightMean - darkMean)
-        if (contrast < 8f) return -100f
+        if (contrast < 5.5f) return -100f
 
         var adjDiffSum = 0f
         var adjCount = 0
