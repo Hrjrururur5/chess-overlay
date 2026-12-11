@@ -1,14 +1,17 @@
 package com.chessvision.overlay
 
+import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.DashPathEffect
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Shader
 import android.view.View
+import android.view.animation.DecelerateInterpolator
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
@@ -21,57 +24,150 @@ class ArrowOverlayView(context: Context) : View(context) {
     var whiteOnBottom: Boolean = true
         set(value) { field = value; invalidate() }
 
-    var bestMoveUci: String? = null
+    var showAltArrow: Boolean = true
         set(value) { field = value; invalidate() }
+
+    var showEvalBar: Boolean = true
+        set(value) { field = value; invalidate() }
+
+    private var arrowProgress: Float = 1f
+    private var arrowAnimator: ValueAnimator? = null
+
+    var bestMoveUci: String? = null
+        set(value) {
+            val changed = field != value
+            field = value
+            if (changed && value != null) {
+                animateArrowIn()
+            } else {
+                invalidate()
+            }
+        }
 
     var secondMoveUci: String? = null
         set(value) { field = value; invalidate() }
 
-    /** White advantage fraction in [0f, 1f], or null to hide eval bar. */
+    private var displayedWhiteAdv: Float = 0.5f
+    private var evalAnimator: ValueAnimator? = null
+
     var whiteAdvantage: Float? = null
-        set(value) { field = value; invalidate() }
+        set(value) {
+            field = value
+            if (value != null) {
+                evalAnimator?.cancel()
+                evalAnimator = ValueAnimator.ofFloat(displayedWhiteAdv, value).apply {
+                    duration = 280L
+                    interpolator = DecelerateInterpolator()
+                    addUpdateListener {
+                        displayedWhiteAdv = it.animatedValue as Float
+                        invalidate()
+                    }
+                    start()
+                }
+            } else {
+                invalidate()
+            }
+        }
 
     var evalText: String? = null
         set(value) { field = value; invalidate() }
 
+    private fun animateArrowIn() {
+        arrowAnimator?.cancel()
+        arrowProgress = 0.05f
+        arrowAnimator = ValueAnimator.ofFloat(0.05f, 1f).apply {
+            duration = 210L
+            interpolator = DecelerateInterpolator()
+            addUpdateListener {
+                arrowProgress = it.animatedValue as Float
+                invalidate()
+            }
+            start()
+        }
+    }
+
+    // Subtle lavender-violet corner brackets
     private val bracketPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(175, 16, 185, 129)
+        color = Color.argb(175, 168, 85, 247)
         style = Paint.Style.STROKE
         strokeWidth = 6f
         strokeCap = Paint.Cap.ROUND
     }
+
+    // Source square soft yellow highlight (matches reference screenshot)
     private val fromSquarePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(75, 0, 242, 255)
+        color = Color.argb(115, 254, 240, 138)
         style = Paint.Style.FILL
     }
-    private val toSquarePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(90, 16, 185, 129)
+
+    // Source origin pink dot + concentric ring
+    private val originDotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(235, 236, 72, 153)
         style = Paint.Style.FILL
     }
-    private val primaryGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(80, 0, 242, 255)
+    private val originRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(165, 244, 114, 182)
+        style = Paint.Style.STROKE
+        strokeWidth = 4f
+    }
+
+    // Destination crosshair reticle (matches reference screenshot)
+    private val reticleOuterPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(135, 165, 180, 252)
+        style = Paint.Style.STROKE
+        strokeWidth = 3.5f
+    }
+    private val reticleInnerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(165, 196, 181, 253)
+        style = Paint.Style.STROKE
+        strokeWidth = 3f
+        pathEffect = DashPathEffect(floatArrayOf(10f, 8f), 0f)
+    }
+    private val reticleDotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(210, 165, 180, 252)
+        style = Paint.Style.FILL
+    }
+
+    // #1 Primary Pink -> Violet outlined arrow (matches reference screenshot)
+    private val primaryOutlinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(215, 107, 33, 168)
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.BUTT
+        strokeWidth = 26f
+    }
+    private val primaryFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.BUTT
+        strokeWidth = 19f
+    }
+    private val primaryHeadFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(245, 168, 85, 247)
+        style = Paint.Style.FILL
+    }
+    private val primaryHeadStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(225, 107, 33, 168)
+        style = Paint.Style.STROKE
+        strokeWidth = 4f
+        strokeJoin = Paint.Join.ROUND
+    }
+
+    // #2 Dashed orange alt arrow (matches reference screenshot)
+    private val altLinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(215, 249, 115, 22)
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
-        strokeWidth = 30f
+        strokeWidth = 9f
+        pathEffect = DashPathEffect(floatArrayOf(18f, 13f), 0f)
     }
-    private val primaryLinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    private val altHeadPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(230, 249, 115, 22)
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
-        strokeWidth = 16f
+        strokeJoin = Paint.Join.ROUND
+        strokeWidth = 9f
     }
-    private val primaryHeadPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(245, 16, 185, 129)
-        style = Paint.Style.FILL
-    }
-    private val secondaryLinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeCap = Paint.Cap.ROUND
-        strokeWidth = 11f
-    }
-    private val secondaryHeadPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(165, 139, 92, 246)
-        style = Paint.Style.FILL
-    }
+
+    // Eval bar paints
     private val evalDarkPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.argb(225, 15, 23, 42)
         style = Paint.Style.FILL
@@ -86,62 +182,60 @@ class ArrowOverlayView(context: Context) : View(context) {
         strokeWidth = 2f
     }
     private val evalMidTickPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(200, 16, 185, 129)
+        color = Color.argb(210, 168, 85, 247)
         style = Paint.Style.STROKE
         strokeWidth = 2.5f
     }
+
+    // Eval pill badge
     private val badgeBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(230, 11, 17, 32)
+        color = Color.argb(232, 11, 17, 32)
         style = Paint.Style.FILL
     }
     private val badgeStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(140, 51, 65, 85)
+        color = Color.argb(150, 168, 85, 247)
         style = Paint.Style.STROKE
         strokeWidth = 2.5f
     }
     private val badgeDotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#10B981")
+        color = Color.parseColor("#A855F7")
         style = Paint.Style.FILL
     }
     private val badgeTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.parseColor("#F8FAFC")
-        textSize = 34f
+        textSize = 33f
         isFakeBoldText = true
     }
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         drawCornerBrackets(canvas, boardRect)
-        drawEvalBar(canvas)
+        if (showEvalBar) drawEvalBar(canvas)
 
-        // Draw #2 alternative move underneath #1 best move
+        // Draw #2 dashed orange line underneath
         val alt = secondMoveUci
-        if (alt != null && alt.length >= 4 && alt != bestMoveUci) {
+        if (showAltArrow && alt != null && alt.length >= 4 && alt != bestMoveUci) {
             val from = uciSquareToScreenRect(alt.substring(0, 2))
             val to = uciSquareToScreenRect(alt.substring(2, 4))
             if (from != null && to != null) {
-                drawGradientArrow(
-                    canvas,
-                    from.centerX(), from.centerY(),
-                    to.centerX(), to.centerY(),
-                    isPrimary = false
-                )
+                drawDashedAltArrow(canvas, from.centerX(), from.centerY(), to.centerX(), to.centerY())
             }
         }
 
-        // Draw #1 best move on top
+        // Draw #1 pink->violet outlined arrow + target reticle
         val move = bestMoveUci
         if (move != null && move.length >= 4) {
             val from = uciSquareToScreenRect(move.substring(0, 2))
             val to = uciSquareToScreenRect(move.substring(2, 4))
             if (from != null && to != null) {
-                canvas.drawRoundRect(from, 10f, 10f, fromSquarePaint)
-                canvas.drawRoundRect(to, 10f, 10f, toSquarePaint)
-                drawGradientArrow(
+                canvas.drawRoundRect(from, 8f, 8f, fromSquarePaint)
+                drawTargetReticle(canvas, to.centerX(), to.centerY(), to.width() * 0.36f)
+                drawOriginRing(canvas, from.centerX(), from.centerY(), from.width() * 0.19f)
+                drawPrimaryGradientArrow(
                     canvas,
                     from.centerX(), from.centerY(),
                     to.centerX(), to.centerY(),
-                    isPrimary = true
+                    to.width() * 0.34f
                 )
             }
         }
@@ -149,9 +243,9 @@ class ArrowOverlayView(context: Context) : View(context) {
         val label = evalText
         if (!label.isNullOrBlank()) {
             val textWidth = badgeTextPaint.measureText(label)
-            val dotSpace = 28f
-            val padH = 22f
-            val badgeH = 56f
+            val dotSpace = 26f
+            val padH = 20f
+            val badgeH = 54f
             val topY = (boardRect.top - badgeH - 12f).coerceAtLeast(80f)
             val badgeRect = RectF(
                 boardRect.left,
@@ -160,14 +254,14 @@ class ArrowOverlayView(context: Context) : View(context) {
                 topY + badgeH
             )
             badgeDotPaint.color = when {
-                bestMoveUci != null -> Color.parseColor("#10B981")
+                bestMoveUci != null -> Color.parseColor("#EC4899")
                 label.contains("Thinking", true) || label.contains("Reading", true) || label.contains("Finding", true) ->
                     Color.parseColor("#F59E0B")
                 label.contains("Error", true) -> Color.parseColor("#EF4444")
                 else -> Color.parseColor("#64748B")
             }
-            canvas.drawRoundRect(badgeRect, 28f, 28f, badgeBgPaint)
-            canvas.drawRoundRect(badgeRect, 28f, 28f, badgeStrokePaint)
+            canvas.drawRoundRect(badgeRect, 27f, 27f, badgeBgPaint)
+            canvas.drawRoundRect(badgeRect, 27f, 27f, badgeStrokePaint)
             canvas.drawCircle(badgeRect.left + padH + 6f, badgeRect.centerY(), 7f, badgeDotPaint)
             val fm = badgeTextPaint.fontMetrics
             val baseline = badgeRect.centerY() - (fm.ascent + fm.descent) / 2f
@@ -175,8 +269,83 @@ class ArrowOverlayView(context: Context) : View(context) {
         }
     }
 
+    private fun drawOriginRing(canvas: Canvas, cx: Float, cy: Float, radius: Float) {
+        canvas.drawCircle(cx, cy, radius, originRingPaint)
+        canvas.drawCircle(cx, cy, radius * 0.38f, originDotPaint)
+    }
+
+    private fun drawTargetReticle(canvas: Canvas, cx: Float, cy: Float, radius: Float) {
+        val r = radius * arrowProgress.coerceAtLeast(0.4f)
+        canvas.drawCircle(cx, cy, r, reticleOuterPaint)
+        canvas.drawCircle(cx, cy, r * 0.65f, reticleInnerPaint)
+        canvas.drawCircle(cx, cy, r * 0.16f, reticleDotPaint)
+        val tickIn = r * 0.42f
+        val tickOut = r * 1.12f
+        canvas.drawLine(cx, cy - tickOut, cx, cy - tickIn, reticleOuterPaint)
+        canvas.drawLine(cx, cy + tickIn, cx, cy + tickOut, reticleOuterPaint)
+        canvas.drawLine(cx - tickOut, cy, cx - tickIn, cy, reticleOuterPaint)
+        canvas.drawLine(cx + tickIn, cy, cx + tickOut, cy, reticleOuterPaint)
+    }
+
+    private fun drawPrimaryGradientArrow(
+        canvas: Canvas,
+        x1: Float,
+        y1: Float,
+        x2: Float,
+        y2: Float,
+        stopShort: Float
+    ) {
+        val angle = atan2((y2 - y1).toDouble(), (x2 - x1).toDouble())
+        val tipX = x2 - (stopShort * cos(angle)).toFloat()
+        val tipY = y2 - (stopShort * sin(angle)).toFloat()
+
+        val curTipX = x1 + (tipX - x1) * arrowProgress
+        val curTipY = y1 + (tipY - y1) * arrowProgress
+
+        val headLen = 38f
+        val headAngle = Math.toRadians(34.0)
+        val shaftEndX = curTipX - (headLen * 0.68f * cos(angle)).toFloat()
+        val shaftEndY = curTipY - (headLen * 0.68f * sin(angle)).toFloat()
+
+        primaryFillPaint.shader = LinearGradient(
+            x1, y1, curTipX, curTipY,
+            Color.argb(245, 249, 168, 212),
+            Color.argb(245, 168, 85, 247),
+            Shader.TileMode.CLAMP
+        )
+
+        canvas.drawLine(x1, y1, shaftEndX, shaftEndY, primaryOutlinePaint)
+        canvas.drawLine(x1, y1, shaftEndX, shaftEndY, primaryFillPaint)
+
+        val head = Path().apply {
+            moveTo(curTipX, curTipY)
+            lineTo(curTipX - (headLen * cos(angle - headAngle)).toFloat(), curTipY - (headLen * sin(angle - headAngle)).toFloat())
+            lineTo(curTipX - (headLen * cos(angle + headAngle)).toFloat(), curTipY - (headLen * sin(angle + headAngle)).toFloat())
+            close()
+        }
+        canvas.drawPath(head, primaryHeadFillPaint)
+        canvas.drawPath(head, primaryHeadStrokePaint)
+    }
+
+    private fun drawDashedAltArrow(canvas: Canvas, x1: Float, y1: Float, x2: Float, y2: Float) {
+        val angle = atan2((y2 - y1).toDouble(), (x2 - x1).toDouble())
+        val curX = x1 + (x2 - x1) * arrowProgress
+        val curY = y1 + (y2 - y1) * arrowProgress
+        val headLen = 30f
+        val headAngle = Math.toRadians(32.0)
+
+        canvas.drawLine(x1, y1, curX, curY, altLinePaint)
+
+        val chevron = Path().apply {
+            moveTo(curX - (headLen * cos(angle - headAngle)).toFloat(), curY - (headLen * sin(angle - headAngle)).toFloat())
+            lineTo(curX, curY)
+            lineTo(curX - (headLen * cos(angle + headAngle)).toFloat(), curY - (headLen * sin(angle + headAngle)).toFloat())
+        }
+        canvas.drawPath(chevron, altHeadPaint)
+    }
+
     private fun drawEvalBar(canvas: Canvas) {
-        val whiteFrac = whiteAdvantage ?: return
+        if (whiteAdvantage == null) return
         val barW = 12f
         val barLeft = if (boardRect.left >= barW + 8f) boardRect.left - barW - 6f else boardRect.left + 4f
         val barRect = RectF(barLeft, boardRect.top, barLeft + barW, boardRect.bottom)
@@ -185,19 +354,15 @@ class ArrowOverlayView(context: Context) : View(context) {
         val clipPath = Path().apply { addRoundRect(barRect, radius, radius, Path.Direction.CW) }
         canvas.save()
         canvas.clipPath(clipPath)
-
-        // Base dark fill
         canvas.drawRect(barRect, evalDarkPaint)
 
-        // White portion grows from bottom when White is on bottom, or from top when flipped
-        val whiteH = barRect.height() * whiteFrac.coerceIn(0.02f, 0.98f)
+        val whiteH = barRect.height() * displayedWhiteAdv.coerceIn(0.02f, 0.98f)
         if (whiteOnBottom) {
             canvas.drawRect(barRect.left, barRect.bottom - whiteH, barRect.right, barRect.bottom, evalWhitePaint)
         } else {
             canvas.drawRect(barRect.left, barRect.top, barRect.right, barRect.top + whiteH, evalWhitePaint)
         }
 
-        // Center 0.0 tick
         val midY = barRect.centerY()
         canvas.drawLine(barRect.left, midY, barRect.right, midY, evalMidTickPaint)
         canvas.restore()
@@ -232,47 +397,5 @@ class ArrowOverlayView(context: Context) : View(context) {
             boardRect.left + (col + 1) * sqW,
             boardRect.top + (row + 1) * sqH
         )
-    }
-
-    private fun drawGradientArrow(
-        canvas: Canvas,
-        x1: Float,
-        y1: Float,
-        x2: Float,
-        y2: Float,
-        isPrimary: Boolean
-    ) {
-        val angle = atan2((y2 - y1).toDouble(), (x2 - x1).toDouble())
-        val headLen = if (isPrimary) 46f else 36f
-        val headAngle = Math.toRadians(28.0)
-        val endX = x2 - (headLen * 0.72f * cos(angle)).toFloat()
-        val endY = y2 - (headLen * 0.72f * sin(angle)).toFloat()
-
-        if (isPrimary) {
-            primaryLinePaint.shader = LinearGradient(
-                x1, y1, x2, y2,
-                Color.argb(235, 0, 242, 255),
-                Color.argb(245, 16, 185, 129),
-                Shader.TileMode.CLAMP
-            )
-            canvas.drawLine(x1, y1, endX, endY, primaryGlowPaint)
-            canvas.drawLine(x1, y1, endX, endY, primaryLinePaint)
-        } else {
-            secondaryLinePaint.shader = LinearGradient(
-                x1, y1, x2, y2,
-                Color.argb(155, 56, 189, 248),
-                Color.argb(175, 139, 92, 246),
-                Shader.TileMode.CLAMP
-            )
-            canvas.drawLine(x1, y1, endX, endY, secondaryLinePaint)
-        }
-
-        val path = Path().apply {
-            moveTo(x2, y2)
-            lineTo(x2 - (headLen * cos(angle - headAngle)).toFloat(), y2 - (headLen * sin(angle - headAngle)).toFloat())
-            lineTo(x2 - (headLen * cos(angle + headAngle)).toFloat(), y2 - (headLen * sin(angle + headAngle)).toFloat())
-            close()
-        }
-        canvas.drawPath(path, if (isPrimary) primaryHeadPaint else secondaryHeadPaint)
     }
 }

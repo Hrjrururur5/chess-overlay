@@ -29,6 +29,8 @@ import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
+import android.widget.LinearLayout
+import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.core.app.NotificationCompat
@@ -41,6 +43,8 @@ class ChessOverlayService : Service() {
         const val EXTRA_RESULT_CODE = "result_code"
         const val EXTRA_RESULT_DATA = "result_data"
         const val EXTRA_THINK_TIME_MS = "think_time_ms"
+        const val EXTRA_PERSONA = "persona"
+        const val EXTRA_HUMAN_ELO = "human_elo"
         private const val CHANNEL_ID = "chess_overlay_channel"
         private const val NOTIF_ID = 1042
     }
@@ -49,6 +53,7 @@ class ChessOverlayService : Service() {
     private lateinit var arrowOverlay: ArrowOverlayView
     private lateinit var hudView: View
     private var statusDot: View? = null
+    private var hudMiniEval: TextView? = null
 
     private var mediaProjection: MediaProjection? = null
     private var virtualDisplay: VirtualDisplay? = null
@@ -73,6 +78,8 @@ class ChessOverlayService : Service() {
     private var running = false
     private var whiteOnBottom = true
     private var arrowBoardFingerprint: FloatArray? = null
+    private var lastShownResult: EngineResult? = null
+    private var lastShownSide: Char = 'w'
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -97,6 +104,10 @@ class ChessOverlayService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         startForegroundNotification()
         thinkTimeMs = intent?.getLongExtra(EXTRA_THINK_TIME_MS, 800L) ?: 800L
+        val personaName = intent?.getStringExtra(EXTRA_PERSONA) ?: PlayerPersona.MAX.name
+        stockfish.persona = runCatching { PlayerPersona.valueOf(personaName) }.getOrDefault(PlayerPersona.MAX)
+        stockfish.humanElo = intent?.getIntExtra(EXTRA_HUMAN_ELO, 1500) ?: 1500
+
         val resultCode = intent?.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED) ?: Activity.RESULT_CANCELED
         val resultData: Intent? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             intent?.getParcelableExtra(EXTRA_RESULT_DATA, Intent::class.java)
@@ -140,7 +151,7 @@ class ChessOverlayService : Service() {
         }
         val notification: Notification = NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("ChessVision Stockfish")
-            .setContentText("Tap Start over a chessboard")
+            .setContentText("Floating HUD active — tap Start over a board")
             .setSmallIcon(android.R.drawable.ic_menu_compass)
             .setOngoing(true)
             .build()
@@ -216,20 +227,25 @@ class ChessOverlayService : Service() {
 
         hudView = LayoutInflater.from(this).inflate(R.layout.layout_floating_hud, null)
         statusDot = hudView.findViewById(R.id.statusDot)
+        hudMiniEval = hudView.findViewById(R.id.tvHudMiniEval)
+
         val hudParams = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
             PixelFormat.TRANSLUCENT
-        ).apply { gravity = Gravity.TOP or Gravity.START; x = 40; y = 140 }
+        ).apply { gravity = Gravity.TOP or Gravity.START; x = 36; y = 130 }
         windowManager.addView(hudView, hudParams)
 
         val btnStart = hudView.findViewById<TextView>(R.id.btnStart)
+        val btnMenu = hudView.findViewById<TextView>(R.id.btnMenu)
         val btnRescan = hudView.findViewById<TextView>(R.id.btnRescan)
         val btnClose = hudView.findViewById<TextView>(R.id.btnClose)
+        val drawer = hudView.findViewById<LinearLayout>(R.id.hudDrawer)
 
-        btnStart.setOnTouchListener(object : View.OnTouchListener {
+        // Drag from Start pill or mini eval to reposition the floating HUD
+        val dragTouchListener = object : View.OnTouchListener {
             private var startX = 0; private var startY = 0
             private var downX = 0f; private var downY = 0f
             private var moved = false
@@ -251,27 +267,110 @@ class ChessOverlayService : Service() {
                         return true
                     }
                     MotionEvent.ACTION_UP -> {
-                        if (!moved) toggleStart(btnStart)
+                        if (!moved && v?.id == R.id.btnStart) toggleStart(btnStart)
                         return true
                     }
                 }
                 return false
             }
+        }
+        btnStart.setOnTouchListener(dragTouchListener)
+        hudMiniEval?.setOnTouchListener(dragTouchListener)
+
+        // Expand/collapse the sleek floating command drawer
+        btnMenu.setOnClickListener {
+            val open = drawer.visibility != View.VISIBLE
+            drawer.visibility = if (open) View.VISIBLE else View.GONE
+            btnMenu.setTextColor(Color.parseColor(if (open) "#F472B6" else "#CBD5E1"))
+        }
+
+        // Persona chips inside floating drawer
+        val personaChips = mapOf(
+            PlayerPersona.MAX to hudView.findViewById<TextView>(R.id.hudPersonaMax),
+            PlayerPersona.MAGNUS to hudView.findViewById<TextView>(R.id.hudPersonaMagnus),
+            PlayerPersona.TAL to hudView.findViewById<TextView>(R.id.hudPersonaTal),
+            PlayerPersona.HIKARU to hudView.findViewById<TextView>(R.id.hudPersonaHikaru),
+            PlayerPersona.HUMAN to hudView.findViewById<TextView>(R.id.hudPersonaHuman)
+        )
+        val eloRow = hudView.findViewById<LinearLayout>(R.id.hudEloRow)
+        val tvHudElo = hudView.findViewById<TextView>(R.id.tvHudElo)
+        val seekHudElo = hudView.findViewById<SeekBar>(R.id.seekHudElo)
+
+        fun refreshPersonaUi() {
+            for ((p, tv) in personaChips) {
+                val active = (p == stockfish.persona)
+                tv.setBackgroundResource(if (active) R.drawable.bg_chip_active else R.drawable.bg_chip)
+                tv.setTextColor(Color.parseColor(if (active) "#F8FAFC" else "#94A3B8"))
+            }
+            eloRow.visibility = if (stockfish.persona == PlayerPersona.HUMAN) View.VISIBLE else View.GONE
+            tvHudElo.text = "Human Elo: ${stockfish.humanElo}"
+        }
+
+        seekHudElo.max = 15
+        seekHudElo.progress = ((stockfish.humanElo - 1350) / 100).coerceIn(0, 15)
+        seekHudElo.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(s: SeekBar?, progress: Int, fromUser: Boolean) {
+                stockfish.humanElo = 1350 + progress * 100
+                tvHudElo.text = "Human Elo: ${stockfish.humanElo}"
+            }
+            override fun onStartTrackingTouch(s: SeekBar?) = Unit
+            override fun onStopTrackingTouch(s: SeekBar?) = Unit
         })
 
-        // 1-tap force re-scan (handy after takebacks or manual board jumps)
-        btnRescan.setOnClickListener {
-            if (running) {
-                arrowBoardFingerprint = null
-                detector.resetTracking()
-                arrowOverlay.bestMoveUci = null
-                arrowOverlay.secondMoveUci = null
-                arrowOverlay.evalText = "Rescanning..."
-                setDotColor("#F59E0B")
+        for ((p, tv) in personaChips) {
+            tv.setOnClickListener {
+                stockfish.persona = p
+                refreshPersonaUi()
+                if (running) triggerForceRescan()
             }
+        }
+        refreshPersonaUi()
+
+        // Overlay display toggles inside drawer
+        val btnToggleAlt = hudView.findViewById<TextView>(R.id.btnHudToggleAlt)
+        val btnToggleBar = hudView.findViewById<TextView>(R.id.btnHudToggleBar)
+        val btnFlipSide = hudView.findViewById<TextView>(R.id.btnHudFlipSide)
+
+        fun refreshToggles() {
+            btnToggleAlt.text = if (arrowOverlay.showAltArrow) "Alt: ON" else "Alt: OFF"
+            btnToggleAlt.setBackgroundResource(if (arrowOverlay.showAltArrow) R.drawable.bg_chip_active else R.drawable.bg_chip)
+            btnToggleBar.text = if (arrowOverlay.showEvalBar) "Bar: ON" else "Bar: OFF"
+            btnToggleBar.setBackgroundResource(if (arrowOverlay.showEvalBar) R.drawable.bg_chip_active else R.drawable.bg_chip)
+            btnFlipSide.text = if (whiteOnBottom) "Side: W" else "Side: B"
+        }
+
+        btnToggleAlt.setOnClickListener {
+            arrowOverlay.showAltArrow = !arrowOverlay.showAltArrow
+            refreshToggles()
+        }
+        btnToggleBar.setOnClickListener {
+            arrowOverlay.showEvalBar = !arrowOverlay.showEvalBar
+            refreshToggles()
+        }
+        btnFlipSide.setOnClickListener {
+            whiteOnBottom = !whiteOnBottom
+            arrowOverlay.whiteOnBottom = whiteOnBottom
+            refreshToggles()
+            if (running) triggerForceRescan()
+        }
+        refreshToggles()
+
+        btnRescan.setOnClickListener {
+            if (running) triggerForceRescan()
         }
 
         btnClose.setOnClickListener { stopSelf() }
+    }
+
+    private fun triggerForceRescan() {
+        arrowBoardFingerprint = null
+        lastShownResult = null
+        detector.resetTracking()
+        arrowOverlay.bestMoveUci = null
+        arrowOverlay.secondMoveUci = null
+        arrowOverlay.evalText = "Rescanning..."
+        hudMiniEval?.text = "..."
+        setDotColor("#F59E0B")
     }
 
     private fun setDotColor(hex: String) {
@@ -290,8 +389,10 @@ class ChessOverlayService : Service() {
             arrowOverlay.secondMoveUci = null
             arrowOverlay.whiteAdvantage = null
             arrowOverlay.evalText = "Finding board..."
+            hudMiniEval?.text = "Scan"
             setDotColor("#F59E0B")
             arrowBoardFingerprint = null
+            lastShownResult = null
             detector.resetTracking()
             startAutoLoop()
         } else {
@@ -301,6 +402,7 @@ class ChessOverlayService : Service() {
             arrowOverlay.bestMoveUci = null
             arrowOverlay.secondMoveUci = null
             arrowOverlay.evalText = "Paused"
+            hudMiniEval?.text = "Idle"
             setDotColor("#64748B")
             arrowBoardFingerprint = null
         }
@@ -340,6 +442,8 @@ class ChessOverlayService : Service() {
                                 arrowOverlay.boardRect = RectF(overlayRect)
                                 arrowOverlay.whiteOnBottom = whiteOnBottom
                                 arrowOverlay.evalText = if (whiteOnBottom) "White ready" else "Black ready"
+                                hudView.findViewById<TextView>(R.id.btnHudFlipSide)?.text =
+                                    if (whiteOnBottom) "Side: W" else "Side: B"
                                 setDotColor("#10B981")
                             }
                             ready = true
@@ -350,7 +454,7 @@ class ChessOverlayService : Service() {
                 if (!ready) delay(350L)
             }
 
-            // Step 2: Watch for moves; only run Stockfish on your turn after enemy moves
+            // Step 2: Watch for real moves (ignoring piece-tap selection highlights!)
             while (isActive && running) {
                 val boardBmp = captureBoardBitmap()
                 if (boardBmp != null) {
@@ -358,9 +462,18 @@ class ChessOverlayService : Service() {
                     val prevArrowFp = arrowBoardFingerprint
 
                     if (prevArrowFp != null) {
-                        val sqDiff = maxSquareDiff(fp, prevArrowFp)
-                        boardBmp.recycle()
-                        if (sqDiff > 12.0f) {
+                        // A real chess move changes >= 2 squares strongly (source + destination).
+                        // Tapping a piece only highlights 1 square + faint legal-move dots.
+                        val changedSq = countChangedSquares(fp, prevArrowFp, 18.0f)
+                        if (changedSq >= 2) {
+                            // Verify pieces actually moved before clearing arrow!
+                            val stillSame = detector.matchesLastPlacement(boardBmp, whiteOnBottom)
+                            boardBmp.recycle()
+                            if (stillSame) {
+                                // User just tapped/selected a piece; keep arrow intact!
+                                delay(220L)
+                                continue
+                            }
                             arrowBoardFingerprint = null
                             withContext(Dispatchers.Main) {
                                 arrowOverlay.bestMoveUci = null
@@ -370,6 +483,7 @@ class ChessOverlayService : Service() {
                             }
                             delay(350L)
                         } else {
+                            boardBmp.recycle()
                             delay(200L)
                         }
                         continue
@@ -384,6 +498,7 @@ class ChessOverlayService : Service() {
                                 arrowOverlay.bestMoveUci = null
                                 arrowOverlay.secondMoveUci = null
                                 arrowOverlay.evalText = "Enemy turn..."
+                                hudMiniEval?.text = "Wait"
                                 setDotColor("#64748B")
                             }
                         } else {
@@ -394,12 +509,16 @@ class ChessOverlayService : Service() {
                             val result = stockfish.analyze(pos.fen, thinkTimeMs)
                             withContext(Dispatchers.Main) {
                                 if (result != null) {
+                                    lastShownResult = result
+                                    lastShownSide = mySide
                                     arrowOverlay.bestMoveUci = result.bestMove
                                     arrowOverlay.secondMoveUci = result.secondMove
                                     arrowOverlay.whiteAdvantage = result.whiteAdvantageFraction(mySide)
                                     val dTag = if (result.depth > 0) "  d${result.depth}" else ""
-                                    arrowOverlay.evalText = "${result.bestMove}  ${result.formatEval()}$dTag"
-                                    setDotColor("#10B981")
+                                    val pTag = stockfish.persona.shortTag
+                                    arrowOverlay.evalText = "$pTag  ${result.bestMove}  ${result.formatEval()}$dTag"
+                                    hudMiniEval?.text = "${result.bestMove} ${result.formatEval()}"
+                                    setDotColor("#EC4899")
                                 } else {
                                     arrowOverlay.evalText = "Retrying..."
                                     setDotColor("#F59E0B")
@@ -407,7 +526,7 @@ class ChessOverlayService : Service() {
                                 }
                             }
                             if (result != null) {
-                                delay(220L)
+                                delay(240L)
                                 captureBoardBitmap()?.let { afterArrow ->
                                     arrowBoardFingerprint = boardFingerprint(afterArrow)
                                     afterArrow.recycle()
@@ -452,8 +571,8 @@ class ChessOverlayService : Service() {
         }
     }
 
-    private fun maxSquareDiff(a: FloatArray, b: FloatArray): Float {
-        var maxDiff = 0f
+    private fun countChangedSquares(a: FloatArray, b: FloatArray, threshold: Float): Int {
+        var changed = 0
         for (sr in 0 until 8) {
             for (sc in 0 until 8) {
                 var sum = 0f
@@ -465,11 +584,10 @@ class ChessOverlayService : Service() {
                         sum += abs(a[rowOff + dx] - b[rowOff + dx])
                     }
                 }
-                val sqMean = sum / 16f
-                if (sqMean > maxDiff) maxDiff = sqMean
+                if (sum / 16f > threshold) changed++
             }
         }
-        return maxDiff
+        return changed
     }
 
     private fun copyLatestFullScreen(): Bitmap? = synchronized(frameLock) {

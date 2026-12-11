@@ -10,7 +10,30 @@ import java.io.BufferedWriter
 import java.io.File
 import java.io.InputStreamReader
 import java.io.OutputStreamWriter
+import kotlin.math.abs
 import kotlin.math.exp
+import kotlin.random.Random
+
+enum class PlayerPersona(val label: String, val shortTag: String) {
+    MAX("Stockfish Max", "MAX"),
+    MAGNUS("Magnus", "MAG"),
+    TAL("Mikhail Tal", "TAL"),
+    HIKARU("Hikaru", "HIK"),
+    HUMAN("Humanized", "HUM")
+}
+
+data class CandidateMove(
+    val uci: String,
+    val evalCp: Int?,
+    val mateIn: Int?,
+    val depth: Int
+) {
+    fun scoreCp(): Int = when {
+        mateIn != null -> if (mateIn > 0) 10000 - mateIn * 10 else -10000 - mateIn * 10
+        evalCp != null -> evalCp
+        else -> 0
+    }
+}
 
 data class EngineResult(
     val bestMove: String,
@@ -29,10 +52,6 @@ data class EngineResult(
         else -> "--"
     }
 
-    /**
-     * Converts Stockfish's side-to-move score into White's advantage fraction in [0.02f, 0.98f]
-     * for the vertical eval bar.
-     */
     fun whiteAdvantageFraction(sideToMove: Char): Float {
         val sign = if (sideToMove == 'w') 1 else -1
         mateIn?.let { m ->
@@ -52,6 +71,11 @@ class StockfishEngine(private val context: Context) {
     private var reader: BufferedReader? = null
     private val mutex = Mutex()
 
+    @Volatile var persona: PlayerPersona = PlayerPersona.MAX
+    @Volatile var humanElo: Int = 1500
+    private var appliedLimitStrength: Boolean = false
+    private var appliedElo: Int = 1500
+
     suspend fun start(): Boolean = withContext(Dispatchers.IO) {
         mutex.withLock {
             if (process?.isAlive == true) return@withLock true
@@ -66,69 +90,158 @@ class StockfishEngine(private val context: Context) {
                 val firstTry = runSearchUnlocked(fen, moveTimeMs)
                 if (firstTry != null) return@withLock firstTry
 
-                // Auto-restart once if engine stalled or exited
                 stopInternal()
                 if (!startUnlocked()) return@withLock null
                 runSearchUnlocked(fen, moveTimeMs)
             }
         }
 
+    private fun syncStrengthOptionsUnlocked() {
+        val wantLimit = (persona == PlayerPersona.HUMAN)
+        val clampedElo = humanElo.coerceIn(1320, 2850)
+        if (wantLimit != appliedLimitStrength || (wantLimit && clampedElo != appliedElo)) {
+            if (wantLimit) {
+                sendCommand("setoption name UCI_LimitStrength value true")
+                sendCommand("setoption name UCI_Elo value $clampedElo")
+            } else {
+                sendCommand("setoption name UCI_LimitStrength value false")
+                sendCommand("setoption name Skill Level value 20")
+            }
+            appliedLimitStrength = wantLimit
+            appliedElo = clampedElo
+        }
+    }
+
     private fun runSearchUnlocked(fen: String, moveTimeMs: Long): EngineResult? {
         return try {
             sendCommand("stop")
+            syncStrengthOptionsUnlocked()
             sendCommand("isready")
             if (!waitForToken("readyok", 1500)) return null
 
             sendCommand("position fen $fen")
             sendCommand("go movetime $moveTimeMs")
 
-            var lastCp: Int? = null
-            var lastMate: Int? = null
-            var lastDepth = 0
-            var secondMove: String? = null
+            val pvMap = LinkedHashMap<Int, CandidateMove>()
             val r = reader ?: return null
             val deadline = System.currentTimeMillis() + moveTimeMs + 3000L
 
             while (System.currentTimeMillis() < deadline) {
                 val line = r.readLine() ?: break
-                if (line.startsWith("info ") && line.contains(" score ")) {
+                if (line.startsWith("info ") && line.contains(" score ") && line.contains(" pv ")) {
                     val tokens = line.split(" ")
                     val mpvIdx = tokens.indexOf("multipv")
                     val mpv = if (mpvIdx != -1 && mpvIdx + 1 < tokens.size) {
                         tokens[mpvIdx + 1].toIntOrNull() ?: 1
                     } else 1
 
-                    if (mpv == 1) {
-                        val depthIdx = tokens.indexOf("depth")
-                        if (depthIdx != -1 && depthIdx + 1 < tokens.size) {
-                            tokens[depthIdx + 1].toIntOrNull()?.let { lastDepth = it }
+                    val depthIdx = tokens.indexOf("depth")
+                    val depth = if (depthIdx != -1 && depthIdx + 1 < tokens.size) {
+                        tokens[depthIdx + 1].toIntOrNull() ?: 0
+                    } else 0
+
+                    var cp: Int? = null
+                    var mate: Int? = null
+                    val scoreIdx = tokens.indexOf("score")
+                    if (scoreIdx != -1 && scoreIdx + 2 < tokens.size) {
+                        when (tokens[scoreIdx + 1]) {
+                            "cp" -> cp = tokens[scoreIdx + 2].toIntOrNull()
+                            "mate" -> mate = tokens[scoreIdx + 2].toIntOrNull()
                         }
-                        val scoreIdx = tokens.indexOf("score")
-                        if (scoreIdx != -1 && scoreIdx + 2 < tokens.size) {
-                            when (tokens[scoreIdx + 1]) {
-                                "cp" -> { lastCp = tokens[scoreIdx + 2].toIntOrNull(); lastMate = null }
-                                "mate" -> { lastMate = tokens[scoreIdx + 2].toIntOrNull(); lastCp = null }
-                            }
-                        }
-                    } else if (mpv == 2) {
-                        val pvIdx = tokens.indexOf("pv")
-                        if (pvIdx != -1 && pvIdx + 1 < tokens.size) {
-                            val cand = tokens[pvIdx + 1]
-                            if (cand.length >= 4) secondMove = cand
-                        }
+                    }
+
+                    val pvIdx = tokens.indexOf("pv")
+                    val move = if (pvIdx != -1 && pvIdx + 1 < tokens.size) tokens[pvIdx + 1] else null
+                    if (move != null && move.length >= 4) {
+                        pvMap[mpv] = CandidateMove(move, cp, mate, depth)
                     }
                 } else if (line.startsWith("bestmove ")) {
                     val parts = line.split(" ")
-                    val best = parts.getOrNull(1) ?: return null
-                    if (best == "(none)" || best.length < 4) return null
+                    val rawBest = parts.getOrNull(1) ?: return null
+                    if (rawBest == "(none)" || rawBest.length < 4) return null
                     val ponder = if (parts.getOrNull(2) == "ponder") parts.getOrNull(3) else null
-                    val alt = secondMove?.takeIf { it != best }
-                    return EngineResult(best, alt, ponder, lastCp, lastMate, lastDepth)
+
+                    val candidates = pvMap.entries.sortedBy { it.key }.map { it.value }
+                    if (candidates.isEmpty()) {
+                        return EngineResult(rawBest, null, ponder, null, null, 0)
+                    }
+
+                    val chosen = selectMoveByPersona(candidates, fen)
+                    val alt = candidates.firstOrNull { it.uci != chosen.uci }?.uci
+                    return EngineResult(
+                        bestMove = chosen.uci,
+                        secondMove = alt,
+                        ponder = ponder,
+                        evalCp = chosen.evalCp,
+                        mateIn = chosen.mateIn,
+                        depth = chosen.depth
+                    )
                 }
             }
             null
         } catch (_: Exception) {
             null
+        }
+    }
+
+    private fun selectMoveByPersona(candidates: List<CandidateMove>, fen: String): CandidateMove {
+        val top = candidates.first()
+        if (candidates.size == 1 || persona == PlayerPersona.MAX) return top
+        // Always play forced mates
+        if (top.mateIn != null && top.mateIn > 0) return top
+
+        val topScore = top.scoreCp()
+        val isWhite = fen.split(" ").getOrNull(1) != "b"
+
+        return when (persona) {
+            PlayerPersona.MAX -> top
+
+            PlayerPersona.TAL -> {
+                // Aggressive/tactical: prefer forward pushes & dynamic moves within 50cp of best
+                val pool = candidates.filter { topScore - it.scoreCp() <= 50 }
+                pool.maxByOrNull { cand ->
+                    val fromRank = cand.uci[1] - '1'
+                    val toRank = cand.uci[3] - '1'
+                    val advance = if (isWhite) (toRank - fromRank) else (fromRank - toRank)
+                    val centerBonus = if (cand.uci[2] in 'c'..'f' && cand.uci[3] in '3'..'6') 12 else 0
+                    val targetBonus = if (isWhite && toRank >= 5 || !isWhite && toRank <= 2) 18 else 0
+                    cand.scoreCp() + advance * 9 + centerBonus + targetBonus
+                } ?: top
+            }
+
+            PlayerPersona.MAGNUS -> {
+                // Universal/positional: tight 18cp tolerance, subtle central/solid preference
+                val pool = candidates.filter { topScore - it.scoreCp() <= 18 }
+                if (pool.size <= 1) top else pool[Random.nextInt(pool.size)]
+            }
+
+            PlayerPersona.HIKARU -> {
+                // Practical blitz: 28cp tolerance with quick varied practical choices
+                val pool = candidates.filter { topScore - it.scoreCp() <= 28 }
+                if (pool.size <= 1) top else pool[Random.nextInt(pool.size)]
+            }
+
+            PlayerPersona.HUMAN -> {
+                // Softmax temperature sampling scaled to humanElo (lower Elo = wider variety)
+                val temp = when {
+                    humanElo <= 1000 -> 140.0
+                    humanElo <= 1400 -> 90.0
+                    humanElo <= 1800 -> 55.0
+                    humanElo <= 2200 -> 30.0
+                    else -> 16.0
+                }
+                val weights = candidates.map { c ->
+                    val diff = (c.scoreCp() - topScore).coerceAtLeast(-250)
+                    exp(diff / temp)
+                }
+                val sum = weights.sum()
+                var r = Random.nextDouble() * sum
+                for (i in candidates.indices) {
+                    r -= weights[i]
+                    if (r <= 0.0) return candidates[i]
+                }
+                top
+            }
         }
     }
 
@@ -147,7 +260,9 @@ class StockfishEngine(private val context: Context) {
             sendCommand("setoption name Threads value 2")
             sendCommand("setoption name Hash value 64")
             sendCommand("setoption name Skill Level value 20")
-            sendCommand("setoption name MultiPV value 2")
+            sendCommand("setoption name MultiPV value 4")
+            appliedLimitStrength = false
+            syncStrengthOptionsUnlocked()
             sendCommand("isready")
             if (!waitForToken("readyok", 3000)) { stopInternal(); return false }
             true

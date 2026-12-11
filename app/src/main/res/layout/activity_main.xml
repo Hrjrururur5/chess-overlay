@@ -11,19 +11,19 @@
         android:gravity="center_horizontal"
         android:orientation="vertical"
         android:paddingHorizontal="20dp"
-        android:paddingTop="28dp"
+        android:paddingTop="24dp"
         android:paddingBottom="32dp">
 
         <ImageView
-            android:layout_width="76dp"
-            android:layout_height="76dp"
+            android:layout_width="72dp"
+            android:layout_height="72dp"
             android:contentDescription="ChessVision Icon"
             android:src="@drawable/ic_chessvision_logo" />
 
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginTop="14dp"
+            android:layout_marginTop="12dp"
             android:letterSpacing="-0.02"
             android:text="ChessVision"
             android:textColor="#F8FAFC"
@@ -33,7 +33,7 @@
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
+            android:layout_marginTop="6dp"
             android:background="@drawable/bg_badge_emerald"
             android:paddingHorizontal="12dp"
             android:paddingVertical="4dp"
@@ -46,10 +46,10 @@
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="24dp"
+            android:layout_marginTop="20dp"
             android:background="@drawable/bg_card_surface"
             android:orientation="vertical"
-            android:padding="18dp">
+            android:padding="16dp">
 
             <TextView
                 android:layout_width="wrap_content"
@@ -63,28 +63,170 @@
                 android:id="@+id/tvStatusOverlay"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="10dp"
+                android:layout_marginTop="8dp"
                 android:text="Checking overlay permission..."
                 android:textColor="#E2E8F0"
-                android:textSize="14sp" />
+                android:textSize="13sp" />
 
             <TextView
                 android:id="@+id/tvStatusEngine"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
+                android:layout_marginTop="5dp"
                 android:text="Checking Stockfish binary..."
                 android:textColor="#E2E8F0"
-                android:textSize="14sp" />
+                android:textSize="13sp" />
 
             <TextView
                 android:id="@+id/tvStatusModel"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
+                android:layout_marginTop="5dp"
                 android:text="Checking ONNX model..."
                 android:textColor="#E2E8F0"
-                android:textSize="14sp" />
+                android:textSize="13sp" />
+        </LinearLayout>
+
+        <!-- Real Player Persona & Humanized Elo Card -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:background="@drawable/bg_card_surface"
+            android:orientation="vertical"
+            android:padding="16dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="PLAYER PERSONA &amp; HUMANIZED ELO"
+                android:textColor="#64748B"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/personaMax"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="6dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_chip_active"
+                    android:gravity="center"
+                    android:paddingVertical="8dp"
+                    android:text="SF Max"
+                    android:textColor="#F8FAFC"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/personaMagnus"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="6dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_chip"
+                    android:gravity="center"
+                    android:paddingVertical="8dp"
+                    android:text="Magnus"
+                    android:textColor="#94A3B8"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/personaTal"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_chip"
+                    android:gravity="center"
+                    android:paddingVertical="8dp"
+                    android:text="Tal"
+                    android:textColor="#94A3B8"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/personaHikaru"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="6dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_chip"
+                    android:gravity="center"
+                    android:paddingVertical="8dp"
+                    android:text="Hikaru"
+                    android:textColor="#94A3B8"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/personaHuman"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_chip"
+                    android:gravity="center"
+                    android:paddingVertical="8dp"
+                    android:text="Humanized Elo"
+                    android:textColor="#94A3B8"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/humanEloContainer"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:orientation="vertical"
+                android:visibility="gone">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="Target Rating"
+                        android:textColor="#94A3B8"
+                        android:textSize="12sp" />
+
+                    <TextView
+                        android:id="@+id/tvHumanElo"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="1550 Elo"
+                        android:textColor="#F472B6"
+                        android:textSize="13sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+
+                <SeekBar
+                    android:id="@+id/seekHumanElo"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:max="15"
+                    android:progress="2"
+                    android:progressTint="#EC4899"
+                    android:thumbTint="#F472B6" />
+            </LinearLayout>
         </LinearLayout>
 
         <!-- Engine Think Time Card -->
@@ -94,7 +236,7 @@
             android:layout_marginTop="14dp"
             android:background="@drawable/bg_card_surface"
             android:orientation="vertical"
-            android:padding="18dp">
+            android:padding="16dp">
 
             <LinearLayout
                 android:layout_width="match_parent"
@@ -116,7 +258,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:text="800 ms"
-                    android:textColor="#34D399"
+                    android:textColor="#F472B6"
                     android:textSize="15sp"
                     android:textStyle="bold" />
             </LinearLayout>
@@ -125,16 +267,16 @@
                 android:id="@+id/seekThinkTime"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
+                android:layout_marginTop="10dp"
                 android:max="25"
                 android:progress="6"
-                android:progressTint="#10B981"
-                android:thumbTint="#34D399" />
+                android:progressTint="#A855F7"
+                android:thumbTint="#F472B6" />
 
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
+                android:layout_marginTop="10dp"
                 android:orientation="horizontal">
 
                 <TextView
@@ -181,7 +323,7 @@
             android:id="@+id/btnOverlayPermission"
             android:layout_width="match_parent"
             android:layout_height="52dp"
-            android:layout_marginTop="20dp"
+            android:layout_marginTop="18dp"
             android:background="@drawable/bg_btn_secondary"
             android:text="1. Allow Display Over Other Apps"
             android:textAllCaps="false"
@@ -197,21 +339,21 @@
             android:background="@drawable/bg_btn_primary"
             android:text="Launch Floating Overlay"
             android:textAllCaps="false"
-            android:textColor="#042F2E"
+            android:textColor="#FFFFFF"
             android:textSize="15sp"
             android:textStyle="bold" />
 
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="18dp"
+            android:layout_marginTop="16dp"
             android:background="@drawable/bg_card_surface"
             android:lineSpacingExtra="4dp"
-            android:padding="16dp"
-            android:text="How to use
-1. Tap Launch Floating Overlay and accept screen capture.
-2. Open any chess match (start or mid-game) and tap Start on the floating pill.
-3. Drag the pill anywhere; tap ↻ anytime to force a fresh scan."
+            android:padding="14dp"
+            android:text="Quick Guide
+1. Pick a Player Persona or Humanized Elo and tap Launch Floating Overlay.
+2. Open any chess match and tap Start on the floating pill.
+3. Tap ⚙ on the pill anytime to switch personas, toggle alt dashed lines, eval bar, or flip sides."
             android:textColor="#94A3B8"
             android:textSize="12sp" />
     </LinearLayout>

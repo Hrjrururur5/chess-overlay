@@ -17,7 +17,8 @@ import kotlin.math.min
 
 data class DetectedPosition(
     val fen: String,
-    val sideToMove: Char
+    val sideToMove: Char,
+    val unchanged: Boolean = false
 )
 
 class BoardDetector {
@@ -85,6 +86,57 @@ class BoardDetector {
         pendingFrames = 0
         lastEmittedPlacement = null
         lastObservedGrid = null
+    }
+
+    /**
+     * Quick single-frame check used when the user taps/selects a piece (showing legal-move dots)
+     * so we don't wipe the guide arrow or rethink when the pieces haven't actually moved.
+     */
+    fun matchesLastPlacement(boardBitmap: Bitmap, whiteOnBottom: Boolean): Boolean {
+        val last = lastEmittedPlacement ?: return false
+        val placement = classifyPlacementOnly(boardBitmap, whiteOnBottom) ?: return false
+        return placement == last
+    }
+
+    private fun classifyPlacementOnly(boardBitmap: Bitmap, whiteOnBottom: Boolean): String? {
+        val env = ortEnv ?: return null
+        val session = ortSession ?: return null
+        val tiles = extractTilesInput(boardBitmap)
+        val probs = runInference(env, session, tiles) ?: return null
+
+        val grid = Array(8) { CharArray(8) { '1' } }
+        val secondBest = Array(8) { CharArray(8) { '1' } }
+        val bestConf = Array(8) { FloatArray(8) }
+        var minConf = 1f
+        var sumConf = 0f
+
+        for (rank in 0 until 8) {
+            for (file in 0 until 8) {
+                val base = (rank * 8 + file) * NUM_CLASSES
+                var topIdx = 0; var topVal = Float.NEGATIVE_INFINITY
+                var secIdx = 0; var secVal = Float.NEGATIVE_INFINITY
+                for (k in 0 until NUM_CLASSES) {
+                    val v = probs[base + k]
+                    if (v > topVal) {
+                        secIdx = topIdx; secVal = topVal; topIdx = k; topVal = v
+                    } else if (v > secVal) {
+                        secIdx = k; secVal = v
+                    }
+                }
+                val fenRow = if (whiteOnBottom) 7 - rank else rank
+                val fenCol = if (whiteOnBottom) file else 7 - file
+                grid[fenRow][fenCol] = LABELS[topIdx]
+                secondBest[fenRow][fenCol] = LABELS[secIdx]
+                bestConf[fenRow][fenCol] = topVal
+                if (topVal < minConf) minConf = topVal
+                sumConf += topVal
+            }
+        }
+        if (minConf < MIN_TILE_CONFIDENCE || sumConf / 64f < MIN_MEAN_CONFIDENCE) return null
+        enforceSingleKing(grid, secondBest, bestConf, 'K')
+        enforceSingleKing(grid, secondBest, bestConf, 'k')
+        if (!hasKing(grid, 'K') || !hasKing(grid, 'k')) return null
+        return gridToFenPlacement(grid)
     }
 
     fun autoDetectBoardRect(fullScreen: Bitmap): RectF? {
@@ -252,12 +304,6 @@ class BoardDetector {
         return (contrast * 0.6f + avgAdj * 0.4f) - std * 0.35f
     }
 
-    /**
-     * Strict enemy-move invariant:
-     * - After you move (before the enemy moves), 0 enemy pieces appear on new squares -> wait ("Enemy turn...").
-     * - As soon as the enemy moves (normal move, capture, castling, promotion, OR fast instant bot reply),
-     *   at least 1 enemy piece appears on a new square -> emit mySide to trigger Stockfish immediately.
-     */
     fun detectNewPositionIfSettled(boardBitmap: Bitmap, whiteOnBottom: Boolean): DetectedPosition? {
         val env = ortEnv ?: return null
         val session = ortSession ?: return null
@@ -342,7 +388,6 @@ class BoardDetector {
         val prevGrid = lastObservedGrid
 
         val sideToMove: Char = if (prevGrid == null) {
-            // First settled read after Start or Rescan
             if (placement == START_PLACEMENT && mySide == 'b') 'w' else mySide
         } else {
             val enemyAppeared = countEnemyAppeared(prevGrid, grid, mySide)

@@ -13,6 +13,7 @@ import android.os.Bundle
 import android.provider.Settings
 import android.view.View
 import android.widget.Button
+import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
@@ -28,10 +29,15 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvStatusModel: TextView
     private lateinit var tvThinkTime: TextView
     private lateinit var seekThinkTime: SeekBar
+    private lateinit var tvHumanElo: TextView
+    private lateinit var seekHumanElo: SeekBar
+    private lateinit var humanEloContainer: LinearLayout
     private lateinit var btnOverlayPermission: Button
     private lateinit var btnLaunchOverlay: Button
 
     private var thinkTimeMs: Long = 800L
+    private var selectedPersona: PlayerPersona = PlayerPersona.MAX
+    private var humanElo: Int = 1550
 
     private val notificationPermLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -45,9 +51,11 @@ class MainActivity : AppCompatActivity() {
                 putExtra(ChessOverlayService.EXTRA_RESULT_CODE, result.resultCode)
                 putExtra(ChessOverlayService.EXTRA_RESULT_DATA, result.data)
                 putExtra(ChessOverlayService.EXTRA_THINK_TIME_MS, thinkTimeMs)
+                putExtra(ChessOverlayService.EXTRA_PERSONA, selectedPersona.name)
+                putExtra(ChessOverlayService.EXTRA_HUMAN_ELO, humanElo)
             }
             ContextCompat.startForegroundService(this, serviceIntent)
-            Toast.makeText(this, "Overlay active — open your chess app!", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Floating HUD launched! Open your chess app.", Toast.LENGTH_SHORT).show()
         } else {
             Toast.makeText(this, "Screen capture permission is required.", Toast.LENGTH_SHORT).show()
         }
@@ -62,6 +70,9 @@ class MainActivity : AppCompatActivity() {
         tvStatusModel = findViewById(R.id.tvStatusModel)
         tvThinkTime = findViewById(R.id.tvThinkTime)
         seekThinkTime = findViewById(R.id.seekThinkTime)
+        tvHumanElo = findViewById(R.id.tvHumanElo)
+        seekHumanElo = findViewById(R.id.seekHumanElo)
+        humanEloContainer = findViewById(R.id.humanEloContainer)
         btnOverlayPermission = findViewById(R.id.btnOverlayPermission)
         btnLaunchOverlay = findViewById(R.id.btnLaunchOverlay)
 
@@ -84,6 +95,43 @@ class MainActivity : AppCompatActivity() {
         findViewById<TextView>(R.id.chipFast).setOnClickListener { seekThinkTime.progress = 2 }
         findViewById<TextView>(R.id.chipBalanced).setOnClickListener { seekThinkTime.progress = 6 }
         findViewById<TextView>(R.id.chipDeep).setOnClickListener { seekThinkTime.progress = 13 }
+
+        val personaViews = mapOf(
+            PlayerPersona.MAX to findViewById<TextView>(R.id.personaMax),
+            PlayerPersona.MAGNUS to findViewById<TextView>(R.id.personaMagnus),
+            PlayerPersona.TAL to findViewById<TextView>(R.id.personaTal),
+            PlayerPersona.HIKARU to findViewById<TextView>(R.id.personaHikaru),
+            PlayerPersona.HUMAN to findViewById<TextView>(R.id.personaHuman)
+        )
+
+        fun refreshPersonaChips() {
+            for ((p, tv) in personaViews) {
+                val active = (p == selectedPersona)
+                tv.setBackgroundResource(if (active) R.drawable.bg_chip_active else R.drawable.bg_chip)
+                tv.setTextColor(Color.parseColor(if (active) "#F8FAFC" else "#94A3B8"))
+            }
+            humanEloContainer.visibility = if (selectedPersona == PlayerPersona.HUMAN) View.VISIBLE else View.GONE
+            tvHumanElo.text = "$humanElo Elo"
+        }
+
+        for ((p, tv) in personaViews) {
+            tv.setOnClickListener {
+                selectedPersona = p
+                refreshPersonaChips()
+            }
+        }
+
+        seekHumanElo.max = 15
+        seekHumanElo.progress = 2 // 1550 Elo
+        seekHumanElo.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                humanElo = 1350 + progress * 100
+                tvHumanElo.text = "$humanElo Elo"
+            }
+            override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
+            override fun onStopTrackingTouch(seekBar: SeekBar?) = Unit
+        })
+        refreshPersonaChips()
 
         btnOverlayPermission.setOnClickListener {
             if (!Settings.canDrawOverlays(this)) {
