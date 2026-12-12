@@ -267,20 +267,45 @@ class ChessOverlayService : Service() {
                 arrowParams.flags = arrowParams.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
                 windowManager.updateViewLayout(arrowOverlay, arrowParams)
                 manualBoardLocked = true
-                if (running) {
-                    detector.resetTracking()
-                    arrowBoardFingerprint = null
-                    startAutoLoop()
-                } else {
-                    arrowOverlay.evalText = "Box locked — tap Start"
+
+                // Pixel-snap the manually fitted box onto the 8x8 grid
+                serviceScope.launch {
+                    val full = copyLatestFullScreen()
+                    if (full != null) {
+                        val loc = IntArray(2)
+                        withContext(Dispatchers.Main) { arrowOverlay.getLocationOnScreen(loc) }
+                        val screenRect = RectF(
+                            boardRect.left + loc[0], boardRect.top + loc[1],
+                            boardRect.right + loc[0], boardRect.bottom + loc[1]
+                        )
+                        val snapped = detector.snapRectToBoard(full, screenRect)
+                        full.recycle()
+                        val overlayRect = RectF(
+                            snapped.left - loc[0], snapped.top - loc[1],
+                            snapped.right - loc[0], snapped.bottom - loc[1]
+                        )
+                        boardRect = overlayRect
+                        withContext(Dispatchers.Main) {
+                            arrowOverlay.boardRect = RectF(overlayRect)
+                        }
+                    }
+                    withContext(Dispatchers.Main) {
+                        if (running) {
+                            detector.resetTracking()
+                            arrowBoardFingerprint = null
+                            startAutoLoop()
+                        } else {
+                            arrowOverlay.evalText = "Box snapped — tap Start"
+                        }
+                    }
                 }
             }
         }
+
         val btnRescan = hudView.findViewById<TextView>(R.id.btnRescan)
         val btnClose = hudView.findViewById<TextView>(R.id.btnClose)
         val drawer = hudView.findViewById<LinearLayout>(R.id.hudDrawer)
 
-        // Drag from Start pill or mini eval to reposition the floating HUD
         val dragTouchListener = object : View.OnTouchListener {
             private var startX = 0; private var startY = 0
             private var downX = 0f; private var downY = 0f
@@ -313,14 +338,12 @@ class ChessOverlayService : Service() {
         btnStart.setOnTouchListener(dragTouchListener)
         hudMiniEval?.setOnTouchListener(dragTouchListener)
 
-        // Expand/collapse the sleek floating command drawer
         btnMenu.setOnClickListener {
             val open = drawer.visibility != View.VISIBLE
             drawer.visibility = if (open) View.VISIBLE else View.GONE
             btnMenu.setTextColor(Color.parseColor(if (open) "#F472B6" else "#CBD5E1"))
         }
 
-        // Persona chips inside floating drawer
         val personaChips = mapOf(
             PlayerPersona.MAX to hudView.findViewById<TextView>(R.id.hudPersonaMax),
             PlayerPersona.MAGNUS to hudView.findViewById<TextView>(R.id.hudPersonaMagnus),
@@ -362,7 +385,6 @@ class ChessOverlayService : Service() {
         }
         refreshPersonaUi()
 
-        // Overlay display toggles inside drawer
         val btnToggleAlt = hudView.findViewById<TextView>(R.id.btnHudToggleAlt)
         val btnToggleBar = hudView.findViewById<TextView>(R.id.btnHudToggleBar)
         val btnFlipSide = hudView.findViewById<TextView>(R.id.btnHudFlipSide)
@@ -392,7 +414,12 @@ class ChessOverlayService : Service() {
         refreshToggles()
 
         btnRescan.setOnClickListener {
-            if (running) triggerForceRescan()
+            if (running) {
+                // Re-enable full auto board finder on Rescan tap
+                manualBoardLocked = false
+                triggerForceRescan()
+                startAutoLoop()
+            }
         }
 
         btnClose.setOnClickListener { stopSelf() }
@@ -424,7 +451,7 @@ class ChessOverlayService : Service() {
             arrowOverlay.bestMoveUci = null
             arrowOverlay.secondMoveUci = null
             arrowOverlay.whiteAdvantage = null
-            arrowOverlay.evalText = "Finding board..."
+            arrowOverlay.evalText = "Auto-finding board..."
             hudMiniEval?.text = "Scan"
             setDotColor("#F59E0B")
             arrowBoardFingerprint = null
@@ -455,12 +482,12 @@ class ChessOverlayService : Service() {
                 return@launch
             }
 
-            // Step 1: Use manually locked box if set, otherwise auto-detect board & side once on Start
+            // Step 1: Use manually locked box if set, otherwise auto-detect board & side using fenshot
             var ready = false
             if (manualBoardLocked) {
                 val crop = captureBoardBitmap()
                 if (crop != null) {
-                    whiteOnBottom = detectWhiteOnBottom(crop)
+                    whiteOnBottom = detector.inferWhiteOnBottom(crop) ?: detectWhiteOnBottomFallback(crop)
                     detector.calibrateFromStartPosition(crop, whiteOnBottom)
                     crop.recycle()
                     withContext(Dispatchers.Main) {
@@ -474,6 +501,7 @@ class ChessOverlayService : Service() {
                     ready = true
                 }
             }
+
             while (isActive && running && !ready) {
                 val full = copyLatestFullScreen()
                 if (full != null) {
@@ -488,7 +516,7 @@ class ChessOverlayService : Service() {
                         boardRect = overlayRect
                         val crop = cropFromFull(full, detected)
                         if (crop != null) {
-                            whiteOnBottom = detectWhiteOnBottom(crop)
+                            whiteOnBottom = detector.inferWhiteOnBottom(crop) ?: detectWhiteOnBottomFallback(crop)
                             detector.calibrateFromStartPosition(crop, whiteOnBottom)
                             crop.recycle()
                             withContext(Dispatchers.Main) {
@@ -501,6 +529,13 @@ class ChessOverlayService : Service() {
                             }
                             ready = true
                         }
+                    } else {
+                        val diag = detector.lastDiag
+                        if (diag.isNotEmpty()) {
+                            withContext(Dispatchers.Main) {
+                                arrowOverlay.evalText = diag
+                            }
+                        }
                     }
                     full.recycle()
                 }
@@ -508,6 +543,7 @@ class ChessOverlayService : Service() {
             }
 
             // Step 2: Watch for real moves (ignoring piece-tap selection highlights!)
+            var emptyCycles = 0
             while (isActive && running) {
                 val boardBmp = captureBoardBitmap()
                 if (boardBmp != null) {
@@ -515,15 +551,12 @@ class ChessOverlayService : Service() {
                     val prevArrowFp = arrowBoardFingerprint
 
                     if (prevArrowFp != null) {
-                        // A real chess move changes >= 2 squares strongly (source + destination).
-                        // Tapping a piece only highlights 1 square + faint legal-move dots.
+                        emptyCycles = 0
                         val changedSq = countChangedSquares(fp, prevArrowFp, 18.0f)
                         if (changedSq >= 2) {
-                            // Verify pieces actually moved before clearing arrow!
                             val stillSame = detector.matchesLastPlacement(boardBmp, whiteOnBottom)
                             boardBmp.recycle()
                             if (stillSame) {
-                                // User just tapped/selected a piece; keep arrow intact!
                                 delay(220L)
                                 continue
                             }
@@ -545,6 +578,7 @@ class ChessOverlayService : Service() {
                     val pos = detector.detectNewPositionIfSettled(boardBmp, whiteOnBottom)
                     boardBmp.recycle()
                     if (pos != null) {
+                        emptyCycles = 0
                         val mySide = if (whiteOnBottom) 'w' else 'b'
                         if (pos.sideToMove != mySide) {
                             withContext(Dispatchers.Main) {
@@ -586,6 +620,46 @@ class ChessOverlayService : Service() {
                                 }
                             }
                         }
+                    } else {
+                        val diag = detector.lastDiag
+                        // Never silently freeze on "White ready" — surface live diagnostics & auto-relock if scrolled
+                        if (diag != "Same pos" && diag != "Settling...") {
+                            emptyCycles++
+                            if (emptyCycles == 6 && diag.isNotEmpty()) {
+                                withContext(Dispatchers.Main) {
+                                    arrowOverlay.evalText = diag
+                                    setDotColor("#F59E0B")
+                                }
+                            } else if (emptyCycles >= 16 && !manualBoardLocked) {
+                                emptyCycles = 0
+                                val full = copyLatestFullScreen()
+                                if (full != null) {
+                                    val redetected = detector.autoDetectBoardRect(full)
+                                    if (redetected != null) {
+                                        val loc = IntArray(2)
+                                        withContext(Dispatchers.Main) { arrowOverlay.getLocationOnScreen(loc) }
+                                        val overlayRect = RectF(
+                                            redetected.left - loc[0], redetected.top - loc[1],
+                                            redetected.right - loc[0], redetected.bottom - loc[1]
+                                        )
+                                        boardRect = overlayRect
+                                        val crop = cropFromFull(full, redetected)
+                                        if (crop != null) {
+                                            whiteOnBottom = detector.inferWhiteOnBottom(crop) ?: whiteOnBottom
+                                            crop.recycle()
+                                        }
+                                        detector.resetTracking()
+                                        withContext(Dispatchers.Main) {
+                                            arrowOverlay.boardRect = RectF(overlayRect)
+                                            arrowOverlay.whiteOnBottom = whiteOnBottom
+                                            arrowOverlay.evalText = "Re-locked"
+                                            setDotColor("#10B981")
+                                        }
+                                    }
+                                    full.recycle()
+                                }
+                            }
+                        }
                     }
                 }
                 delay(180L)
@@ -593,7 +667,7 @@ class ChessOverlayService : Service() {
         }
     }
 
-    private fun detectWhiteOnBottom(board: Bitmap): Boolean {
+    private fun detectWhiteOnBottomFallback(board: Bitmap): Boolean {
         val w = board.width; val h = board.height
         val topCrop = Bitmap.createBitmap(board, 0, 0, w, h / 4)
         val botCrop = Bitmap.createBitmap(board, 0, (h * 3) / 4, w, h / 4)
