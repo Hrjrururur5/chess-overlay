@@ -1,0 +1,838 @@
+diff --git a/src/Makefile b/src/Makefile
+index de6efa2..543749a 100644
+--- a/src/Makefile
++++ b/src/Makefile
+@@ -76,7 +76,7 @@ BINDIR = $(PREFIX)/bin
+ PGOBENCH = $(RUN_PREFIX) ./$(EXE) bench
+ 
+ ### Source and object files
+-SRCS = attacks.cpp benchmark.cpp bitboard.cpp evaluate.cpp main.cpp \
++SRCS = attacks.cpp benchmark.cpp bitboard.cpp evaluate.cpp human.cpp main.cpp \
+ 	misc.cpp movegen.cpp movepick.cpp position.cpp \
+ 	search.cpp thread.cpp timeman.cpp tt.cpp uci.cpp ucioption.cpp tune.cpp syzygy/tbprobe.cpp \
+ 	nnue/nnue_accumulator.cpp nnue/nnue_misc.cpp nnue/network.cpp \
+@@ -85,7 +85,7 @@ SRCS = attacks.cpp benchmark.cpp bitboard.cpp evaluate.cpp main.cpp \
+ 
+ OTHER_SRCS = universal/entry_x86.cpp universal/entry_arm64.cpp universal/entry_riscv64.cpp universal/nnue_embed.cpp
+ 
+-HEADERS = attacks.h benchmark.h bitboard.h evaluate.h misc.h movegen.h movepick.h history.h \
++HEADERS = attacks.h benchmark.h bitboard.h evaluate.h human.h misc.h movegen.h movepick.h history.h \
+ 		nnue/nnue_misc.h nnue/features/k32h3.h nnue/features/full_threats.h \
+ 		nnue/features/pp_3wide.h nnue/layers/affine_transform.h nnue/layers/affine_transform_sparse_input.h \
+ 		nnue/layers/clipped_relu.h nnue/layers/sqr_clipped_relu.h nnue/nnue_accumulator.h \
+diff --git a/src/engine.cpp b/src/engine.cpp
+index 484fc4b..10c0380 100644
+--- a/src/engine.cpp
++++ b/src/engine.cpp
+@@ -118,6 +118,12 @@ Engine::Engine(std::optional<std::filesystem::path> path) :
+ 
+     options.add("UCI_ShowWDL", Option(false));
+ 
++    options.add("HumanStyle",
++                Option("Magnus var Off var Magnus var Tal var Hikaru var Human", "Magnus"));
++    options.add("Contempt", Option(24, -100, 100));
++    options.add("HumanMargin", Option(22, 0, 150));
++    options.add("HumanRandomness", Option(18, 0, 100));
++
+     options.add(  //
+       "SyzygyPath", Option("", [](const Option& o) {
+           Tablebases::init(o);
+diff --git a/src/human.cpp b/src/human.cpp
+new file mode 100644
+index 0000000..d3508aa
+--- /dev/null
++++ b/src/human.cpp
+@@ -0,0 +1,533 @@
++/*
++  MagnusStockfish — Humanized Grandmaster Modifications for Stockfish
++*/
++
++#include "human.h"
++
++#include <algorithm>
++#include <cmath>
++#include <vector>
++
++#include "attacks.h"
++#include "bitboard.h"
++#include "misc.h"
++#include "position.h"
++#include "search.h"
++#include "uci.h"
++#include "ucioption.h"
++
++namespace Stockfish::Human {
++
++namespace {
++
++constexpr Bitboard CenterSquaresBB =
++  (FileDBB | FileEBB) & (Rank4BB | Rank5BB);
++constexpr Bitboard ExtendedCenterBB =
++  (FileCBB | FileDBB | FileEBB | FileFBB) & (Rank3BB | Rank4BB | Rank5BB | Rank6BB);
++constexpr Bitboard RimFilesBB = FileABB | FileHBB;
++
++// Forward span of files (same file + adjacent files) strictly ahead of a pawn
++Bitboard passed_pawn_mask(Color c, Square s) {
++    File f = file_of(s);
++    Rank r = rank_of(s);
++
++    Bitboard files = file_bb(f);
++    if (f > FILE_A)
++        files |= file_bb(File(f - 1));
++    if (f < FILE_H)
++        files |= file_bb(File(f + 1));
++
++    Bitboard ranks = 0;
++    if (c == WHITE)
++    {
++        for (int rr = int(r) + 1; rr <= int(RANK_8); ++rr)
++            ranks |= rank_bb(Rank(rr));
++    }
++    else
++    {
++        for (int rr = int(r) - 1; rr >= int(RANK_1); --rr)
++            ranks |= rank_bb(Rank(rr));
++    }
++    return files & ranks;
++}
++
++int count_passed_pawns_weighted(const Position& pos, Color c) {
++    Bitboard ourPawns   = pos.pieces(c, PAWN);
++    Bitboard theirPawns = pos.pieces(~c, PAWN);
++    int      score      = 0;
++    while (ourPawns)
++    {
++        Square sq = pop_lsb(ourPawns);
++        if ((passed_pawn_mask(c, sq) & theirPawns) == 0)
++        {
++            int rr = int(relative_rank(c, sq));  // 1..6
++            score += (rr >= 4) ? (rr - 2) * 3 : 2;
++        }
++    }
++    return score;
++}
++
++int count_doubled_pawns(const Position& pos, Color c) {
++    Bitboard pawns   = pos.pieces(c, PAWN);
++    int      doubled = 0;
++    for (File f = FILE_A; f <= FILE_H; ++f)
++    {
++        int cnt = popcount(pawns & file_bb(f));
++        if (cnt > 1)
++            doubled += cnt - 1;
++    }
++    return doubled;
++}
++
++int count_rooks_on_open_or_7th(const Position& pos, Color c) {
++    Bitboard rooks    = pos.pieces(c, ROOK);
++    Bitboard allPawns = pos.pieces(PAWN);
++    Bitboard ourPawns = pos.pieces(c, PAWN);
++    int      bonus    = 0;
++    while (rooks)
++    {
++        Square   sq   = pop_lsb(rooks);
++        Bitboard fbb  = file_bb(sq);
++        if ((allPawns & fbb) == 0)
++            bonus += 3;
++        else if ((ourPawns & fbb) == 0)
++            bonus += 2;
++        if (relative_rank(c, sq) == RANK_7)
++            bonus += 4;
++    }
++    return bonus;
++}
++
++inline int sq_distance(Square a, Square b) {
++    return std::max(std::abs(int(file_of(a)) - int(file_of(b))),
++                    std::abs(int(rank_of(a)) - int(rank_of(b))));
++}
++
++int king_shield_score(const Position& pos, Color c) {
++    Square ksq = pos.square<KING>(c);
++    Rank   kr  = relative_rank(c, ksq);
++    if (kr > RANK_2)
++        return 0;
++    Bitboard shieldZone = shift(Attacks::attacks_bb(KING, ksq) | square_bb(ksq), pawn_push(c));
++    return popcount(pos.pieces(c, PAWN) & shieldZone);
++}
++
++int king_attack_pressure(const Position& pos, Color attacker) {
++    Color    defender = ~attacker;
++    Square   enemyK   = pos.square<KING>(defender);
++    Bitboard kingZone = Attacks::attacks_bb(KING, enemyK) | square_bb(enemyK);
++    Bitboard occ      = pos.pieces();
++    int      pressure = 0;
++
++    Bitboard knights = pos.pieces(attacker, KNIGHT);
++    while (knights)
++        if (Attacks::attacks_bb(KNIGHT, pop_lsb(knights)) & kingZone)
++            pressure += 4;
++
++    Bitboard bishops = pos.pieces(attacker, BISHOP);
++    while (bishops)
++        if (Attacks::attacks_bb(BISHOP, pop_lsb(bishops), occ) & kingZone)
++            pressure += 4;
++
++    Bitboard rooks = pos.pieces(attacker, ROOK);
++    while (rooks)
++        if (Attacks::attacks_bb(ROOK, pop_lsb(rooks), occ) & kingZone)
++            pressure += 5;
++
++    Bitboard queens = pos.pieces(attacker, QUEEN);
++    while (queens)
++        if (Attacks::attacks_bb(QUEEN, pop_lsb(queens), occ) & kingZone)
++            pressure += 7;
++
++    return pressure;
++}
++
++int style_eval_for_color(const Position& pos, Color c, Style style) {
++    int   npm        = int(pos.non_pawn_material());
++    bool  isEndgame  = npm <= 2600;
++    int   bonus      = 0;
++
++    switch (style)
++    {
++    case Style::Magnus: {
++        // Universal positional & endgame grinder
++        if (pos.count<BISHOP>(c) >= 2)
++            bonus += 7;
++        int passed = count_passed_pawns_weighted(pos, c);
++        bonus += isEndgame ? passed * 2 : passed;
++        bonus += count_rooks_on_open_or_7th(pos, c);
++        bonus += popcount(pos.pieces(c, PAWN, KNIGHT, BISHOP) & CenterSquaresBB) * 2;
++        bonus += popcount(pos.pieces(c, PAWN) & ExtendedCenterBB);
++        bonus -= count_doubled_pawns(pos, c) * 3;
++        bonus += king_shield_score(pos, c) * (isEndgame ? 0 : 2);
++        // Active king in endgames
++        if (isEndgame)
++        {
++            Square ksq = pos.square<KING>(c);
++            int    cd  = std::abs(int(file_of(ksq)) - 3) + std::abs(int(rank_of(ksq)) - 3);
++            bonus += (7 - cd) * 2;
++        }
++        break;
++    }
++
++    case Style::Tal: {
++        // Dynamic king-side aggression & initiative
++        bonus += king_attack_pressure(pos, c) * 2;
++        if (pos.count<QUEEN>(c) > 0 && pos.count<QUEEN>(~c) > 0)
++            bonus += 6;
++        Bitboard enemyHalf = (c == WHITE) ? (Rank5BB | Rank6BB | Rank7BB | Rank8BB)
++                                          : (Rank4BB | Rank3BB | Rank2BB | Rank1BB);
++        bonus += popcount(pos.pieces(c, KNIGHT, BISHOP, ROOK, QUEEN) & enemyHalf) * 3;
++        bonus += count_rooks_on_open_or_7th(pos, c);
++        break;
++    }
++
++    case Style::Hikaru: {
++        // Practical blitz solidity + dynamic piece coordination
++        bonus += king_shield_score(pos, c) * (isEndgame ? 0 : 3);
++        bonus += popcount(pos.pieces(c, KNIGHT, QUEEN) & ExtendedCenterBB) * 2;
++        bonus += king_attack_pressure(pos, c);
++        if (pos.count<BISHOP>(c) >= 2)
++            bonus += 4;
++        bonus += count_passed_pawns_weighted(pos, c);
++        break;
++    }
++
++    case Style::Human: {
++        // Clean classical principles
++        if (pos.count<BISHOP>(c) >= 2)
++            bonus += 5;
++        bonus += king_shield_score(pos, c) * (isEndgame ? 0 : 2);
++        bonus += popcount(pos.pieces(c, PAWN, KNIGHT, BISHOP) & ExtendedCenterBB);
++        bonus -= popcount(pos.pieces(c, KNIGHT) & RimFilesBB) * 3;
++        bonus -= count_doubled_pawns(pos, c) * 2;
++        break;
++    }
++
++    case Style::Off:
++        break;
++    }
++
++    return bonus;
++}
++
++// Naturalness & style bonus (in centipawn-equivalent units) for a root candidate move
++double score_candidate_move(const Position&         pos,
++                            const Search::RootMove& rm,
++                            const Config&           cfg,
++                            int                     topCp) {
++    Move      m         = rm.pv[0];
++    Color     us        = pos.side_to_move();
++    Color     them      = ~us;
++    Square    from      = m.from_sq();
++    Square    to        = m.to_sq();
++    PieceType pt        = type_of(pos.moved_piece(m));
++    bool      isCapture = pos.capture(m);
++    bool      isCheck   = pos.gives_check(m);
++    bool      isCastle  = (m.type_of() == CASTLING);
++    int       ply       = pos.game_ply();
++    bool      isOpening = ply < 22;
++    bool      isEndgame = int(pos.non_pawn_material()) <= 2600;
++
++    int fromRelRank = int(relative_rank(us, from));
++    int toRelRank   = int(relative_rank(us, to));
++    int advance     = toRelRank - fromRelRank;
++
++    double bonus = 0.0;
++
++    // 1. Eval stability across depths (humans prefer solid, reliable lines over razor-thin spikes)
++    if (rm.averageScore != -VALUE_INFINITE && rm.score != -VALUE_INFINITE)
++    {
++        int drift = std::abs(int(rm.score) - int(rm.averageScore));
++        bonus -= std::min(6.0, drift / 18.0);
++    }
++
++    // 2. Universal human naturalness
++    if (isCastle)
++        bonus += isOpening ? 9.0 : 5.0;
++
++    if (isOpening)
++    {
++        // Develop unmoved knights & bishops off the back rank
++        if ((pt == KNIGHT || pt == BISHOP) && fromRelRank == 0 && toRelRank >= 1)
++            bonus += 6.5;
++        // Central pawn openings (d4/e4/c4/d5/e5/c5)
++        if (pt == PAWN && (square_bb(to) & ExtendedCenterBB))
++            bonus += 4.5;
++        // Avoid premature Queen adventures unless clearly best
++        if (pt == QUEEN && !isCapture && ply < 12)
++            bonus -= 4.5;
++        // Avoid early non-capture rim knights
++        if (pt == KNIGHT && !isCapture && (square_bb(to) & RimFilesBB))
++            bonus -= 5.0;
++    }
++    else
++    {
++        // Avoid awkward quiet back-rank retreats of minor pieces when an active move is equal
++        if ((pt == KNIGHT || pt == BISHOP) && !isCapture && toRelRank == 0 && fromRelRank >= 2)
++            bonus -= 3.5;
++    }
++
++    // 3. Style-specific preferences
++    switch (cfg.style)
++    {
++    case Style::Magnus: {
++        // Centralization & solid positional improvement
++        if (square_bb(to) & CenterSquaresBB)
++            bonus += 3.5;
++        else if (square_bb(to) & ExtendedCenterBB)
++            bonus += 2.0;
++
++        // Rook activation to open/semi-open file or 7th rank
++        if (pt == ROOK)
++        {
++            if ((pos.pieces(us, PAWN) & file_bb(to)) == 0)
++                bonus += 4.0;
++            if (toRelRank == int(RANK_7))
++                bonus += 5.0;
++        }
++
++        // Endgame king centralization & passed pawn pushes (classic Magnus squeeze)
++        if (isEndgame)
++        {
++            if (pt == KING)
++            {
++                int oldDist = std::abs(int(file_of(from)) - 3) + std::abs(int(rank_of(from)) - 3);
++                int newDist = std::abs(int(file_of(to)) - 3) + std::abs(int(rank_of(to)) - 3);
++                if (newDist < oldDist)
++                    bonus += 5.0;
++            }
++            if (pt == PAWN && (passed_pawn_mask(us, to) & pos.pieces(them, PAWN)) == 0)
++                bonus += 6.0;
++        }
++
++        // Clean technical simplification when clearly ahead, keep tension when equal/grinding
++        if (isCapture && type_of(pos.piece_on(to)) == QUEEN)
++        {
++            if (topCp >= 65)
++                bonus += 5.0;  // Convert winning endgame cleanly
++            else if (topCp >= -20 && topCp <= 35 && cfg.contempt > 0)
++                bonus -= 3.0;  // Keep game alive when grinding equal positions
++        }
++        break;
++    }
++
++    case Style::Tal: {
++        // Dynamic attacks toward the opponent's king
++        Square enemyK = pos.square<KING>(them);
++        int    oldD   = sq_distance(from, enemyK);
++        int    newD   = sq_distance(to, enemyK);
++        if (newD < oldD && pt != KING)
++            bonus += 5.0;
++        if (isCheck)
++            bonus += 6.0;
++        if (isCapture)
++            bonus += 3.5;
++        if (advance > 0 && pt != KING)
++            bonus += advance * 1.5;
++        // Avoid trading queens in attacking battles
++        if (isCapture && type_of(pos.piece_on(to)) == QUEEN && topCp < 150)
++            bonus -= 6.0;
++        break;
++    }
++
++    case Style::Hikaru: {
++        // Practical blitz energy: knights, solid king, flexible moves
++        if (pt == KNIGHT && (square_bb(to) & ExtendedCenterBB))
++            bonus += 4.5;
++        if (isCastle)
++            bonus += 4.0;
++        if (isCheck)
++            bonus += 2.5;
++        if (pt == PAWN && !isCapture && toRelRank >= 3 && toRelRank <= 4)
++            bonus += 2.5;
++        break;
++    }
++
++    case Style::Human: {
++        if (square_bb(to) & ExtendedCenterBB)
++            bonus += 2.5;
++        if (isCapture && pos.see_ge(m, 0))
++            bonus += 2.0;
++        break;
++    }
++
++    case Style::Off:
++        break;
++    }
++
++    return bonus;
++}
++
++}  // namespace
++
++Config config_from_options(const OptionsMap& options) {
++    Config cfg;
++    if (!options.count("HumanStyle"))
++        return cfg;
++
++    const Option& styleOpt = options["HumanStyle"];
++    if (styleOpt == "Magnus")
++        cfg.style = Style::Magnus;
++    else if (styleOpt == "Tal")
++        cfg.style = Style::Tal;
++    else if (styleOpt == "Hikaru")
++        cfg.style = Style::Hikaru;
++    else if (styleOpt == "Human")
++        cfg.style = Style::Human;
++    else
++        cfg.style = Style::Off;
++
++    cfg.contempt   = options.count("Contempt") ? int(options["Contempt"]) : 0;
++    cfg.marginCp   = options.count("HumanMargin") ? int(options["HumanMargin"]) : 20;
++    cfg.randomness = options.count("HumanRandomness") ? int(options["HumanRandomness"]) : 18;
++    return cfg;
++}
++
++Value draw_value(const Position& pos,
++                 Color           rootColor,
++                 Value           rootStaticEval,
++                 usize           nodes,
++                 const Config&   cfg) {
++    Value base = VALUE_DRAW - 1 + Value(nodes & 0x2);
++    if (!cfg.active() || cfg.contempt == 0)
++        return base;
++
++    int c = cfg.contempt;
++
++    // Smart GM contempt: when clearly worse, stop refusing draws so we still save fortresses/perpetuals
++    if (rootStaticEval != VALUE_NONE)
++    {
++        if (rootStaticEval < -220)
++            c = std::min(c, 0);
++        else if (rootStaticEval < -80)
++            c = c / 3;
++    }
++
++    // Scale gently by material so contempt fades in completely bare drawn endgames
++    int npm   = int(pos.non_pawn_material());
++    int pawns = pos.count<PAWN>();
++    if (npm == 0 && pawns <= 1)
++        c = c / 4;
++    else if (npm < 1200 && pawns == 0)
++        c = c / 3;
++
++    // Convert centipawns to approximate internal Stockfish value units (~2x cp)
++    int shiftVal = std::clamp(c * 2, -180, 180);
++
++    // Negative for rootColor (avoid draws), positive for opponent (opponent wants draws against us)
++    return pos.side_to_move() == rootColor ? Value(base - shiftVal) : Value(base + shiftVal);
++}
++
++Value eval_adjustment(const Position& pos, Color rootColor, const Config& cfg) {
++    if (!cfg.enabled())
++        return VALUE_ZERO;
++
++    // Small, bounded human-style positional nudge in internal units (<= ~14cp)
++    int usScore   = style_eval_for_color(pos, pos.side_to_move(), cfg.style);
++    int themScore = style_eval_for_color(pos, ~pos.side_to_move(), cfg.style);
++    int diff      = usScore - themScore;
++
++    // Subtle Magnus-style asymmetry bonus when grinding equal positions
++    if (cfg.style == Style::Magnus && cfg.contempt > 0)
++    {
++        bool imbalancedMinors =
++          (pos.count<BISHOP>(WHITE) != pos.count<BISHOP>(BLACK))
++          && (pos.count<KNIGHT>(WHITE) != pos.count<KNIGHT>(BLACK));
++        if (imbalancedMinors)
++            diff += (pos.side_to_move() == rootColor) ? 5 : -5;
++    }
++
++    return Value(std::clamp(diff, -28, 28));
++}
++
++Move pick_move(const Position&          rootPos,
++               const Search::RootMoves& rootMoves,
++               usize                    multiPV,
++               const Config&            cfg) {
++    if (!cfg.enabled() || multiPV <= 1 || rootMoves.size() <= 1)
++        return rootMoves[0].pv[0];
++
++    const Value topScore = rootMoves[0].score;
++    // Never tamper with forced mates, mated-in defenses, or Syzygy TB decisive scores
++    if (topScore == -VALUE_INFINITE || is_decisive(topScore))
++        return rootMoves[0].pv[0];
++
++    const int topCp = UCIEngine::to_cp(topScore, rootPos);
++
++    // Effective margin in centipawns: slightly wider in opening for varied repertoire,
++    // strictly tighter when defending a worse position so it never blunders.
++    int marginCp = cfg.marginCp;
++    if (rootPos.game_ply() < 16 && topCp >= -25 && topCp <= 60)
++        marginCp = std::min(marginCp + 6, 40);
++    else if (topCp < -80)
++        marginCp = marginCp / 2;
++
++    if (marginCp <= 0)
++        return rootMoves[0].pv[0];
++
++    struct ScoredCand {
++        Move   move;
++        double quality;
++    };
++
++    std::vector<ScoredCand> pool;
++    const usize             limit = std::min(multiPV, rootMoves.size());
++    pool.reserve(limit);
++
++    for (usize i = 0; i < limit; ++i)
++    {
++        const auto& rm = rootMoves[i];
++        if (rm.score == -VALUE_INFINITE || is_loss(rm.score))
++            continue;
++
++        const int cp   = UCIEngine::to_cp(rm.score, rootPos);
++        const int drop = topCp - cp;
++        if (drop > marginCp)
++            continue;
++
++        double styleScore = score_candidate_move(rootPos, rm, cfg, topCp);
++        double quality    = -1.35 * double(drop) + styleScore;
++        pool.push_back({rm.pv[0], quality});
++    }
++
++    if (pool.size() <= 1)
++        return rootMoves[0].pv[0];
++
++    // Deterministic pick if randomness is 0
++    if (cfg.randomness <= 0)
++    {
++        auto bestIt = std::max_element(
++          pool.begin(), pool.end(),
++          [](const ScoredCand& a, const ScoredCand& b) { return a.quality < b.quality; });
++        return bestIt->move;
++    }
++
++    // Softmax sampling controlled by HumanRandomness (keeps Magnus-level accuracy + natural variety)
++    static PRNG rng(now());
++    double      maxQ = pool[0].quality;
++    for (const auto& c : pool)
++        maxQ = std::max(maxQ, c.quality);
++
++    double temp = 1.5 + (cfg.randomness / 100.0) * 14.0;
++    double sumW = 0.0;
++    std::vector<double> weights;
++    weights.reserve(pool.size());
++    for (const auto& c : pool)
++    {
++        double w = std::exp((c.quality - maxQ) / temp);
++        weights.push_back(w);
++        sumW += w;
++    }
++
++    double r = (double(rng.rand<u32>()) / double(UINT32_MAX)) * sumW;
++    for (usize i = 0; i < pool.size(); ++i)
++    {
++        r -= weights[i];
++        if (r <= 0.0)
++            return pool[i].move;
++    }
++    return pool.front().move;
++}
++
++}  // namespace Stockfish::Human
+diff --git a/src/human.h b/src/human.h
+new file mode 100644
+index 0000000..8f9355b
+--- /dev/null
++++ b/src/human.h
+@@ -0,0 +1,69 @@
++/*
++  MagnusStockfish — Humanized Grandmaster Modifications for Stockfish
++  Adds human/Magnus-style dynamic contempt, positional evaluation nudges,
++  and practical root move selection while preserving Super-GM strength.
++*/
++
++#ifndef HUMAN_H_INCLUDED
++#define HUMAN_H_INCLUDED
++
++#include <vector>
++
++#include "types.h"
++
++namespace Stockfish {
++
++class OptionsMap;
++class Position;
++
++namespace Search {
++struct RootMove;
++using RootMoves = std::vector<RootMove>;
++}
++
++namespace Human {
++
++enum class Style : int {
++    Off = 0,
++    Magnus,
++    Tal,
++    Hikaru,
++    Human
++};
++
++struct Config {
++    Style style      = Style::Off;
++    int   contempt   = 0;   // centipawns (-100..100)
++    int   marginCp   = 20;  // centipawns (0..150)
++    int   randomness = 18;  // 0..100
++
++    bool enabled() const { return style != Style::Off; }
++    bool active() const { return style != Style::Off || contempt != 0; }
++};
++
++Config config_from_options(const OptionsMap& options);
++
++// Dynamic anti-draw contempt for non-root draw detection (3-fold / 50-move / stalemate).
++// Avoids sterile early draws when equal or better, while still defending draws when worse.
++Value draw_value(const Position& pos,
++                 Color           rootColor,
++                 Value           rootStaticEval,
++                 usize           nodes,
++                 const Config&   cfg);
++
++// Fast O(1) bitboard positional/style nudge layered on top of NNUE (strictly bounded).
++Value eval_adjustment(const Position& pos, Color rootColor, const Config& cfg);
++
++// Humanized Magnus-level root move selector over top MultiPV candidates.
++// Never blunders forced mates or exceeds HumanMargin; scores candidates by
++// eval stability, naturalness, opening variety, and player style.
++Move pick_move(const Position&          rootPos,
++               const Search::RootMoves& rootMoves,
++               usize                    multiPV,
++               const Config&            cfg);
++
++}  // namespace Human
++
++}  // namespace Stockfish
++
++#endif  // #ifndef HUMAN_H_INCLUDED
+diff --git a/src/misc.cpp b/src/misc.cpp
+index 8639ba6..ed81c22 100644
+--- a/src/misc.cpp
++++ b/src/misc.cpp
+@@ -175,8 +175,9 @@ std::string engine_version_info() {
+ }
+ 
+ std::string engine_info(bool to_uci) {
+-    return engine_version_info() + (to_uci ? "\nid author " : " by ")
+-         + "the Stockfish developers (see AUTHORS file)";
++    return "MagnusStockfish (" + engine_version_info() + ")"
++         + (to_uci ? "\nid author " : " by ")
++         + "MagnusStockfish Humanized Mod / the Stockfish developers";
+ }
+ 
+ 
+diff --git a/src/search.cpp b/src/search.cpp
+index d439f45..088199a 100644
+--- a/src/search.cpp
++++ b/src/search.cpp
+@@ -139,8 +139,6 @@ void update_correction_history(const Position& pos,
+     }
+ }
+ 
+-// Add a small random component to draw evaluations to avoid 3-fold blindness
+-Value value_draw(usize nodes) { return VALUE_DRAW - 1 + Value(nodes & 0x2); }
+ Value value_to_tt(Value v, int ply);
+ Value value_from_tt(Value v, int ply, int r50c);
+ void  update_continuation_histories(Stack* ss, Piece pc, Square to, int bonus);
+@@ -252,7 +250,7 @@ void Search::Worker::start_searching() {
+     Skill   skill =
+       Skill(options["Skill Level"], options["UCI_LimitStrength"] ? int(options["UCI_Elo"]) : 0);
+ 
+-    if (!limits.depth && !skill.enabled())
++    if (!limits.depth && !skill.enabled() && !humanCfg.enabled())
+         bestThread = threads.get_best_thread()->worker.get();
+ 
+     main_manager()->bestPreviousScore        = bestThread->rootMoves[0].score;
+@@ -322,9 +320,16 @@ bool Search::Worker::iterative_deepening() {
+     usize multiPV = usize(options["MultiPV"]);
+     Skill skill(options["Skill Level"], options["UCI_LimitStrength"] ? int(options["UCI_Elo"]) : 0);
+ 
+-    // When playing with strength handicap enable MultiPV search that we will
+-    // use behind-the-scenes to retrieve a set of possible moves.
+-    if (skill.enabled())
++    humanCfg  = Human::config_from_options(options);
++    rootColor = rootPos.side_to_move();
++    rootStaticEval =
++      rootPos.checkers() ? VALUE_NONE
++                         : Eval::evaluate(network[numaAccessToken], rootPos, accumulatorStack,
++                                          refreshTable);
++
++    // When playing with strength handicap or humanized style, enable MultiPV search
++    // behind the scenes to retrieve a set of strong candidate moves.
++    if (skill.enabled() || humanCfg.enabled())
+         multiPV = std::max(multiPV, usize(4));
+ 
+     multiPV = std::min(multiPV, rootMoves.size());
+@@ -694,6 +699,19 @@ bool Search::Worker::iterative_deepening() {
+             uciPvSent = false;
+         }
+     }
++    else if (humanCfg.enabled())
++    {
++        Move pick = Human::pick_move(rootPos, rootMoves, multiPV, humanCfg);
++        if (pick != rootMoves[0].pv[0])
++        {
++            auto it = std::find(rootMoves.begin(), rootMoves.end(), pick);
++            if (it != rootMoves.end())
++            {
++                std::swap(rootMoves[0], *it);
++                uciPvSent = false;
++            }
++        }
++    }
+ 
+     return uciPvSent;
+ }
+@@ -784,9 +802,10 @@ Value Search::Worker::search(
+     depth = std::min(depth, MAX_PLY - 1);
+ 
+     // Check if we have an upcoming move that draws by repetition
+-    if (!rootNode && alpha < VALUE_DRAW && pos.upcoming_repetition(ss->ply))
++    const Value drawVal = Human::draw_value(pos, rootColor, rootStaticEval, nodes, humanCfg);
++    if (!rootNode && alpha < drawVal && pos.upcoming_repetition(ss->ply))
+     {
+-        alpha = value_draw(nodes);
++        alpha = drawVal;
+         if (alpha >= beta)
+             return alpha;
+     }
+@@ -836,7 +855,9 @@ Value Search::Worker::search(
+         // Step 2. Check for aborted search or immediate draw
+         if (threads.stop.load(std::memory_order_relaxed) || pos.is_draw(ss->ply)
+             || ss->ply >= MAX_PLY)
+-            return (ss->ply >= MAX_PLY && !ss->inCheck) ? evaluate(pos) : value_draw(nodes);
++            return (ss->ply >= MAX_PLY && !ss->inCheck)
++                   ? evaluate(pos)
++                   : Human::draw_value(pos, rootColor, rootStaticEval, nodes, humanCfg);
+ 
+         // Step 3. Mate distance pruning. Even if we mate at the next move our score
+         // would be at best mate_in(ss->ply + 1), but if alpha is already bigger because
+@@ -1734,9 +1755,10 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
+     assert(PvNode || (alpha == beta - 1));
+ 
+     // Check if we have an upcoming move that draws by repetition
+-    if (alpha < VALUE_DRAW && pos.upcoming_repetition(ss->ply))
++    const Value qDrawVal = Human::draw_value(pos, rootColor, rootStaticEval, nodes, humanCfg);
++    if (alpha < qDrawVal && pos.upcoming_repetition(ss->ply))
+     {
+-        alpha = value_draw(nodes);
++        alpha = qDrawVal;
+         if (alpha >= beta)
+             return alpha;
+     }
+@@ -1766,7 +1788,9 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
+ 
+     // Step 2. Check for an immediate draw or maximum ply reached
+     if (pos.is_draw(ss->ply) || ss->ply >= MAX_PLY)
+-        return (ss->ply >= MAX_PLY && !ss->inCheck) ? evaluate(pos) : VALUE_DRAW;
++        return (ss->ply >= MAX_PLY && !ss->inCheck)
++               ? evaluate(pos)
++               : Human::draw_value(pos, rootColor, rootStaticEval, nodes, humanCfg);
+ 
+     assert(0 <= ss->ply && ss->ply < MAX_PLY);
+ 
+@@ -1969,7 +1993,13 @@ TimePoint Search::Worker::elapsed() const {
+ // Evaluate the current position of the game tree, from the point of view of
+ // the side to move.
+ Value Search::Worker::evaluate(const Position& pos) {
+-    return Eval::evaluate(network[numaAccessToken], pos, accumulatorStack, refreshTable);
++    Value v = Eval::evaluate(network[numaAccessToken], pos, accumulatorStack, refreshTable);
++    if (humanCfg.enabled())
++    {
++        v = std::clamp(Value(int(v) + int(Human::eval_adjustment(pos, rootColor, humanCfg))),
++                       VALUE_TB_LOSS_IN_MAX_PLY + 1, VALUE_TB_WIN_IN_MAX_PLY - 1);
++    }
++    return v;
+ }
+ 
+ namespace {
+diff --git a/src/search.h b/src/search.h
+index e691ef2..9f94742 100644
+--- a/src/search.h
++++ b/src/search.h
+@@ -32,6 +32,7 @@
+ #include <cstring>
+ 
+ #include "history.h"
++#include "human.h"
+ #include "misc.h"
+ #include "nnue/nnue_accumulator.h"
+ #include "numa.h"
+@@ -379,10 +380,13 @@ class Worker {
+     RelaxedAtomic<u64> nodes, tbHits, bestMoveChanges;
+     int                selDepth, nmpMinPly;
+ 
+-    Position  rootPos;
+-    RootMoves rootMoves;
+-    Depth     rootDepth;
+-    bool      seekMate = false;
++    Position      rootPos;
++    RootMoves     rootMoves;
++    Depth         rootDepth;
++    bool          seekMate = false;
++    Human::Config humanCfg;
++    Color         rootColor      = WHITE;
++    Value         rootStaticEval = VALUE_NONE;
+ 
+     PVMoves lastIterationIdxPV;
+ 
+diff --git a/src/ucioption.cpp b/src/ucioption.cpp
+index 1133b8c..d675e46 100644
+--- a/src/ucioption.cpp
++++ b/src/ucioption.cpp
+@@ -163,7 +163,8 @@ Option& Option::operator=(const std::string& v) {
+         std::string        token;
+         std::istringstream ss(defaultValue);
+         while (ss >> token)
+-            comboMap.add(token, Option());
++            if (token != "var" && !comboMap.count(token))
++                comboMap.add(token, Option());
+         if (!comboMap.count(v) || v == "var")
+             return *this;
+     }

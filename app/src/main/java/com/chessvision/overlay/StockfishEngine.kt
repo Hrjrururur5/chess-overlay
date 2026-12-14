@@ -73,7 +73,7 @@ class StockfishEngine(private val context: Context) {
 
     @Volatile var persona: PlayerPersona = PlayerPersona.MAX
     @Volatile var humanElo: Int = 1500
-    private var appliedLimitStrength: Boolean = false
+    private var appliedPersona: PlayerPersona? = null
     private var appliedElo: Int = 1500
 
     suspend fun start(): Boolean = withContext(Dispatchers.IO) {
@@ -97,17 +97,52 @@ class StockfishEngine(private val context: Context) {
         }
 
     private fun syncStrengthOptionsUnlocked() {
-        val wantLimit = (persona == PlayerPersona.HUMAN)
-        val clampedElo = humanElo.coerceIn(1320, 2850)
-        if (wantLimit != appliedLimitStrength || (wantLimit && clampedElo != appliedElo)) {
-            if (wantLimit) {
-                sendCommand("setoption name UCI_LimitStrength value true")
-                sendCommand("setoption name UCI_Elo value $clampedElo")
-            } else {
-                sendCommand("setoption name UCI_LimitStrength value false")
-                sendCommand("setoption name Skill Level value 20")
+        val p = persona
+        val clampedElo = humanElo.coerceIn(1320, 3190)
+        if (p != appliedPersona || (p == PlayerPersona.HUMAN && clampedElo != appliedElo)) {
+            when (p) {
+                PlayerPersona.MAX -> {
+                    sendCommand("setoption name UCI_LimitStrength value false")
+                    sendCommand("setoption name Skill Level value 20")
+                    sendCommand("setoption name HumanStyle value Off")
+                    sendCommand("setoption name Contempt value 0")
+                    sendCommand("setoption name HumanMargin value 0")
+                    sendCommand("setoption name HumanRandomness value 0")
+                }
+                PlayerPersona.MAGNUS -> {
+                    sendCommand("setoption name UCI_LimitStrength value false")
+                    sendCommand("setoption name Skill Level value 20")
+                    sendCommand("setoption name HumanStyle value Magnus")
+                    sendCommand("setoption name Contempt value 24")
+                    sendCommand("setoption name HumanMargin value 20")
+                    sendCommand("setoption name HumanRandomness value 18")
+                }
+                PlayerPersona.TAL -> {
+                    sendCommand("setoption name UCI_LimitStrength value false")
+                    sendCommand("setoption name Skill Level value 20")
+                    sendCommand("setoption name HumanStyle value Tal")
+                    sendCommand("setoption name Contempt value 32")
+                    sendCommand("setoption name HumanMargin value 28")
+                    sendCommand("setoption name HumanRandomness value 22")
+                }
+                PlayerPersona.HIKARU -> {
+                    sendCommand("setoption name UCI_LimitStrength value false")
+                    sendCommand("setoption name Skill Level value 20")
+                    sendCommand("setoption name HumanStyle value Hikaru")
+                    sendCommand("setoption name Contempt value 20")
+                    sendCommand("setoption name HumanMargin value 24")
+                    sendCommand("setoption name HumanRandomness value 24")
+                }
+                PlayerPersona.HUMAN -> {
+                    sendCommand("setoption name UCI_LimitStrength value true")
+                    sendCommand("setoption name UCI_Elo value $clampedElo")
+                    sendCommand("setoption name HumanStyle value Human")
+                    sendCommand("setoption name Contempt value 12")
+                    sendCommand("setoption name HumanMargin value 26")
+                    sendCommand("setoption name HumanRandomness value 25")
+                }
             }
-            appliedLimitStrength = wantLimit
+            appliedPersona = p
             appliedElo = clampedElo
         }
     }
@@ -166,7 +201,9 @@ class StockfishEngine(private val context: Context) {
                         return EngineResult(rawBest, null, ponder, null, null, 0)
                     }
 
-                    val chosen = selectMoveByPersona(candidates, fen)
+                    // MagnusStockfish already runs native C++ HumanStyle move selection at root
+                    val chosen = candidates.firstOrNull { it.uci == rawBest }
+                        ?: selectMoveByPersona(candidates, fen)
                     val alt = candidates.firstOrNull { it.uci != chosen.uci }?.uci
                     return EngineResult(
                         bestMove = chosen.uci,
@@ -261,7 +298,7 @@ class StockfishEngine(private val context: Context) {
             sendCommand("setoption name Hash value 64")
             sendCommand("setoption name Skill Level value 20")
             sendCommand("setoption name MultiPV value 4")
-            appliedLimitStrength = false
+            appliedPersona = null
             syncStrengthOptionsUnlocked()
             sendCommand("isready")
             if (!waitForToken("readyok", 3000)) { stopInternal(); return false }

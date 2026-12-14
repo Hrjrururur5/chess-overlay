@@ -12,14 +12,21 @@ jobs:
         with:
           java-version: '17'
           distribution: 'temurin'
-      - name: Download Stockfish 19 ARM64
+      - name: Build MagnusStockfish (Humanized Stockfish ARM64)
         run: |
-          mkdir -p sf_tmp app/src/main/jniLibs/arm64-v8a
-          curl -L -o sf.tar.gz "https://github.com/official-stockfish/Stockfish/releases/download/sf_19/stockfish-android-arm64-universal.tar.gz"
-          tar -xzf sf.tar.gz -C sf_tmp
-          SF_BIN=$(find sf_tmp -type f -exec ls -S {} + | head -n 1)
-          cp "$SF_BIN" app/src/main/jniLibs/arm64-v8a/libstockfish.so
-          rm -rf sf_tmp sf.tar.gz
+          mkdir -p sf_build app/src/main/jniLibs/arm64-v8a
+          BASE_SHA=$(cat engine-patch/stockfish-base-sha.txt)
+          git init sf_build
+          git -C sf_build remote add origin https://github.com/official-stockfish/Stockfish.git
+          git -C sf_build fetch --depth 1 origin "$BASE_SHA"
+          git -C sf_build checkout FETCH_HEAD
+          git -C sf_build apply "$GITHUB_WORKSPACE/engine-patch/magnus-humanized.patch"
+          NDK_DIR="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-$(ls -d /usr/local/lib/android/sdk/ndk/* 2>/dev/null | sort -V | tail -n 1)}}"
+          export PATH="$NDK_DIR/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH"
+          make -C sf_build/src -j$(nproc) build ARCH=armv8 COMP=ndk
+          llvm-strip sf_build/src/stockfish
+          cp sf_build/src/stockfish app/src/main/jniLibs/arm64-v8a/libstockfish.so
+          rm -rf sf_build
       - name: Download Fenshot ONNX Model
         run: |
           mkdir -p app/src/main/assets
