@@ -48,18 +48,19 @@ class BoardDetector {
         private const val SETTLE_FRAMES = 2
 
         // scoriiu/fenshot detect.ts + recognize.ts constants
-        private const val MAX_DETECT_DIM = 1200
-        private const val PEAK_KEEP_RATIO = 0.2
+        private const val MAX_DETECT_DIM = 900
+        private const val PEAK_KEEP_RATIO = 0.12
+        private const val MAX_PEAKS = 48
         private const val MIN_SEQ_LEN = 7
         private const val ERR_PX = 5
         private const val MAX_CANDIDATE_SEQS = 5
         private const val HALF_RES_ABOVE = 1000
-        private const val MAX_ASPECT_ERROR = 0.08
+        private const val MAX_ASPECT_ERROR = 0.10
         private const val MIN_BOARDNESS = 0.48
         private const val SETTLED_BOARDNESS = 0.80
         private const val CONFIDENCE_FLOOR = 0.70f
-        private const val MAX_SCAN_PASSES = 3
-        private val BLUR_RADII = intArrayOf(1, 2, 3, 4)
+        private const val MAX_SCAN_PASSES = 2
+        private val BLUR_RADII = intArrayOf(1, 2, 3)
         private val HALF_RES_BLUR_RADII = intArrayOf(0, 1, 2)
     }
 
@@ -232,6 +233,54 @@ class BoardDetector {
     }
 
     /**
+     * Fast sampled check (<1ms) to detect FLAG_SECURE black frames (e.g., Chess.com live online games
+     * on Android) or blank/uniform screens so we don't burn CPU running gradients/ONNX on black pixels.
+     */
+    fun isProtectedOrBlankFrame(bmp: Bitmap): Boolean {
+        val w = bmp.width
+        val h = bmp.height
+        if (w < 32 || h < 32) return true
+        val cols = 16
+        val rows = 16
+        val xStart = (w * 0.15f).toInt()
+        val xEnd = (w * 0.85f).toInt().coerceAtLeast(xStart + 1)
+        val yStart = (h * 0.15f).toInt()
+        val yEnd = (h * 0.85f).toInt().coerceAtLeast(yStart + 1)
+
+        var total = 0
+        var nearBlack = 0
+        var sum = 0.0
+        var sumSq = 0.0
+        for (ry in 0 until rows) {
+            val y = yStart + (ry * (yEnd - yStart)) / rows
+            for (rx in 0 until cols) {
+                val x = xStart + (rx * (xEnd - xStart)) / cols
+                val p = bmp.getPixel(x, y)
+                val r = (p shr 16) and 0xFF
+                val g = (p shr 8) and 0xFF
+                val b = p and 0xFF
+                val luma = 0.299 * r + 0.587 * g + 0.114 * b
+                if (r <= 6 && g <= 6 && b <= 6) nearBlack++
+                sum += luma
+                sumSq += luma * luma
+                total++
+            }
+        }
+        if (total == 0) return true
+        if (nearBlack.toFloat() / total >= 0.92f) {
+            lastDiag = "Screen blocked (FLAG_SECURE)"
+            return true
+        }
+        val mean = sum / total
+        val variance = (sumSq / total) - (mean * mean)
+        if (variance < 4.0) {
+            lastDiag = "Blank screen"
+            return true
+        }
+        return false
+    }
+
+    /**
      * Universal chessboard auto-detector ported from scoriiu/fenshot (detect.ts + recognize.ts).
      * Uses signed-gradient +/- Hough responses, arithmetic sequence detection, one-axis fallback,
      * checkerboard parity repair, corner snapping, blurred-board fallback, and ONNX multi-pass
@@ -242,6 +291,9 @@ class BoardDetector {
         val fullH = fullScreen.height
         if (min(fullW, fullH) < 128) {
             lastDiag = "Screen too small"
+            return null
+        }
+        if (isProtectedOrBlankFrame(fullScreen)) {
             return null
         }
 
@@ -383,34 +435,50 @@ class BoardDetector {
         val probs = runInference(env, session, tiles) ?: return null
 
         val grid = Array(8) { CharArray(8) { '1' } }
+        val secondBest = Array(8) { CharArray(8) { '1' } }
+        val bestConf = Array(8) { FloatArray(8) }
+        val whiteKingProb = Array(8) { FloatArray(8) }
+        val blackKingProb = Array(8) { FloatArray(8) }
         var minConf = 1f
         var sumConf = 0f
-        var whiteKings = 0
-        var blackKings = 0
 
         for (rank in 0 until 8) {
             for (file in 0 until 8) {
                 val base = (rank * 8 + file) * NUM_CLASSES
                 var topIdx = 0
                 var topVal = Float.NEGATIVE_INFINITY
+                var secIdx = 0
+                var secVal = Float.NEGATIVE_INFINITY
                 for (k in 0 until NUM_CLASSES) {
                     val v = probs[base + k]
                     if (v > topVal) {
-                        topVal = v
+                        secIdx = topIdx
+                        secVal = topVal
                         topIdx = k
+                        topVal = v
+                    } else if (v > secVal) {
+                        secIdx = k
+                        secVal = v
                     }
                 }
-                val ch = LABELS[topIdx]
-                grid[7 - rank][file] = ch
-                if (ch == 'K') whiteKings++
-                if (ch == 'k') blackKings++
+                val r = 7 - rank
+                grid[r][file] = LABELS[topIdx]
+                secondBest[r][file] = LABELS[secIdx]
+                bestConf[r][file] = topVal
+                whiteKingProb[r][file] = probs[base + IDX_WHITE_KING]
+                blackKingProb[r][file] = probs[base + IDX_BLACK_KING]
                 if (topVal < minConf) minConf = topVal
                 sumConf += topVal
             }
         }
 
+        enforceSingleKing(grid, secondBest, bestConf, 'K')
+        enforceSingleKing(grid, secondBest, bestConf, 'k')
+        if (!hasKing(grid, 'K')) promoteBestKing(grid, whiteKingProb, 'K')
+        if (!hasKing(grid, 'k')) promoteBestKing(grid, blackKingProb, 'k')
+
         val placement = gridToFenPlacement(grid)
-        val plausible = (whiteKings == 1 && blackKings == 1)
+        val plausible = hasKing(grid, 'K') && hasKing(grid, 'k')
         return BoxRead(box, placement, minConf, sumConf / 64f, plausible)
     }
 
@@ -586,21 +654,25 @@ class BoardDetector {
         val peak = maxRange(suppressed, 0, suppressed.size)
         if (peak <= 0.0) return emptyList()
 
-        val posList = ArrayList<Int>(32)
-        val valList = ArrayList<Double>(32)
+        data class PeakItem(val pos: Int, val normVal: Double)
+        val rawPeaks = ArrayList<PeakItem>(48)
         for (i in suppressed.indices) {
             val v = suppressed[i] / peak
             if (v >= PEAK_KEEP_RATIO) {
-                posList.add(i)
-                valList.add(v)
+                rawPeaks.add(PeakItem(i, v))
             }
         }
-        val positions = posList.toIntArray()
+        val keptPeaks = if (rawPeaks.size > MAX_PEAKS) {
+            rawPeaks.sortedByDescending { it.normVal }.take(MAX_PEAKS).sortedBy { it.pos }
+        } else {
+            rawPeaks
+        }
+        val positions = IntArray(keptPeaks.size) { keptPeaks[it].pos }
         val seqs = getAllSequences(positions)
         if (seqs.isEmpty()) return emptyList()
 
         val valueMap = HashMap<Int, Double>(positions.size * 2)
-        for (i in positions.indices) valueMap[positions[i]] = valList[i]
+        for (p in keptPeaks) valueMap[p.pos] = p.normVal
 
         data class ScoredSeq(val candidate: CandidateSequence, val score: Double)
 
@@ -896,51 +968,75 @@ class BoardDetector {
 
         val candidatesY = rankedPeakSequences(houghRows)
         val candidatesX = rankedPeakSequences(houghCols)
-        val linesY = candidatesY.firstOrNull()?.trimmed
-        val linesX = candidatesX.firstOrNull()?.trimmed
 
-        if (linesX != null && linesY == null) {
+        if (candidatesX.isNotEmpty() && candidatesY.isEmpty()) {
             val r = reconstructFromCandidates(img, candidatesX, xAxis = true)
             return r?.let { repairParity(img, it) }
         }
-        if (linesY != null && linesX == null) {
+        if (candidatesY.isNotEmpty() && candidatesX.isEmpty()) {
             val r = reconstructFromCandidates(img, candidatesY, xAxis = false)
             return r?.let { repairParity(img, it) }
         }
-        if (linesX == null || linesY == null) return null
-
-        val dx = medianDouble(DoubleArray(linesX.size - 1) { (linesX[it + 1] - linesX[it]).toDouble() })
-        val dy = medianDouble(DoubleArray(linesY.size - 1) { (linesY[it + 1] - linesY[it]).toDouble() })
-
-        val subX = mutableListOf<IntArray>()
-        var kx = 0
-        while (kx + 7 <= linesX.size) {
-            subX.add(linesX.copyOfRange(kx, kx + 7))
-            kx++
-        }
-        val subY = mutableListOf<IntArray>()
-        var ky = 0
-        while (ky + 7 <= linesY.size) {
-            subY.add(linesY.copyOfRange(ky, ky + 7))
-            ky++
-        }
+        if (candidatesX.isEmpty() && candidatesY.isEmpty()) return null
 
         var best: BoardCorners? = null
         var bestScore = Double.NEGATIVE_INFINITY
-        for (sx in subX) {
-            for (sy in subY) {
-                val x0 = (sx[0] - dx).roundToInt()
-                val x1 = (sx[6] + dx).roundToInt()
-                val y0 = (sy[0] - dy).roundToInt()
-                val y1 = (sy[6] + dy).roundToInt()
-                val score = checkerboardScore(img, x0, y0, x1, y1)
-                if (score > bestScore) {
-                    bestScore = score
-                    best = BoardCorners(x0, y0, x1, y1)
+
+        for (cx in candidatesX) {
+            val linesX = cx.trimmed
+            if (linesX.size < 7) continue
+            val dx = medianDouble(DoubleArray(linesX.size - 1) { (linesX[it + 1] - linesX[it]).toDouble() })
+            if (dx < 6.0) continue
+
+            val subX = ArrayList<IntArray>(4)
+            var kx = 0
+            while (kx + 7 <= linesX.size) {
+                subX.add(linesX.copyOfRange(kx, kx + 7))
+                kx++
+            }
+
+            for (cy in candidatesY) {
+                val linesY = cy.trimmed
+                if (linesY.size < 7) continue
+                val dy = medianDouble(DoubleArray(linesY.size - 1) { (linesY[it + 1] - linesY[it]).toDouble() })
+                if (dy < 6.0) continue
+                if (abs(dx - dy) / max(dx, dy) > MAX_ASPECT_ERROR + 0.04) continue
+
+                val subY = ArrayList<IntArray>(4)
+                var ky = 0
+                while (ky + 7 <= linesY.size) {
+                    subY.add(linesY.copyOfRange(ky, ky + 7))
+                    ky++
+                }
+
+                for (sx in subX) {
+                    val x0 = (sx[0] - dx).roundToInt()
+                    val x1 = (sx[6] + dx).roundToInt()
+                    for (sy in subY) {
+                        val y0 = (sy[0] - dy).roundToInt()
+                        val y1 = (sy[6] + dy).roundToInt()
+                        val score = checkerboardScore(img, x0, y0, x1, y1)
+                        if (score > bestScore) {
+                            bestScore = score
+                            best = BoardCorners(x0, y0, x1, y1)
+                        }
+                    }
                 }
             }
         }
-        return best?.let { repairParity(img, it) }
+
+        if (best != null) {
+            return repairParity(img, best)
+        }
+
+        // Fallback if top X/Y sequences came from unrelated UI elements (e.g., move list / clock bars)
+        val rx = reconstructFromCandidates(img, candidatesX, xAxis = true)?.let { repairParity(img, it) }
+        val ry = reconstructFromCandidates(img, candidatesY, xAxis = false)?.let { repairParity(img, it) }
+        return when {
+            rx != null && ry != null -> if (boardness(img, rx) >= boardness(img, ry)) rx else ry
+            rx != null -> rx
+            else -> ry
+        }
     }
 
     // ==================== Tile Extraction & ONNX Recognition ====================
@@ -1145,41 +1241,23 @@ class BoardDetector {
     }
 
     private fun extractTilesFromBitmap(boardBitmap: Bitmap): FloatArray {
-        val w = boardBitmap.width
-        val h = boardBitmap.height
-        val pixels = IntArray(w * h)
-        boardBitmap.getPixels(pixels, 0, w, 0, 0, w, h)
+        val scaled = if (boardBitmap.width != BOARD_PX || boardBitmap.height != BOARD_PX) {
+            Bitmap.createScaledBitmap(boardBitmap, BOARD_PX, BOARD_PX, true)
+        } else {
+            boardBitmap
+        }
+        val pixels = IntArray(BOARD_PX * BOARD_PX)
+        scaled.getPixels(pixels, 0, BOARD_PX, 0, 0, BOARD_PX, BOARD_PX)
+        if (scaled !== boardBitmap) scaled.recycle()
 
-        val srcGray = FloatArray(w * h)
+        val gray256 = FloatArray(BOARD_PX * BOARD_PX)
+        val inv255 = 1f / 255f
         for (i in pixels.indices) {
             val p = pixels[i]
             val r = (p shr 16) and 0xFF
             val g = (p shr 8) and 0xFF
             val b = p and 0xFF
-            srcGray[i] = 0.299f * r + 0.587f * g + 0.114f * b
-        }
-
-        val gray256 = FloatArray(BOARD_PX * BOARD_PX)
-        val inv255 = 1f / 255f
-        for (ty in 0 until BOARD_PX) {
-            val sy = ((ty + 0.5f) * h) / BOARD_PX - 0.5f
-            val y0 = floor(sy).toInt().coerceIn(0, h - 1)
-            val y1 = (y0 + 1).coerceIn(0, h - 1)
-            val fy = (sy - floor(sy)).coerceIn(0f, 1f)
-            val row0 = y0 * w
-            val row1 = y1 * w
-            val dstRow = ty * BOARD_PX
-
-            for (tx in 0 until BOARD_PX) {
-                val sx = ((tx + 0.5f) * w) / BOARD_PX - 0.5f
-                val x0 = floor(sx).toInt().coerceIn(0, w - 1)
-                val x1 = (x0 + 1).coerceIn(0, w - 1)
-                val fx = (sx - floor(sx)).coerceIn(0f, 1f)
-
-                val top = srcGray[row0 + x0] * (1f - fx) + srcGray[row0 + x1] * fx
-                val bot = srcGray[row1 + x0] * (1f - fx) + srcGray[row1 + x1] * fx
-                gray256[dstRow + tx] = (top * (1f - fy) + bot * fy) * inv255
-            }
+            gray256[i] = (0.299f * r + 0.587f * g + 0.114f * b) * inv255
         }
         return sliceGray256ToTiles(gray256)
     }

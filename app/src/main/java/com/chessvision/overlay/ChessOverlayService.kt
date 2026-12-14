@@ -23,6 +23,7 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
 import android.os.Looper
+import android.os.SystemClock
 import android.util.DisplayMetrics
 import android.view.Gravity
 import android.view.LayoutInflater
@@ -36,6 +37,7 @@ import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import kotlinx.coroutines.*
 import kotlin.math.abs
+import kotlin.math.min
 
 class ChessOverlayService : Service() {
 
@@ -47,6 +49,8 @@ class ChessOverlayService : Service() {
         const val EXTRA_HUMAN_ELO = "human_elo"
         private const val CHANNEL_ID = "chess_overlay_channel"
         private const val NOTIF_ID = 1042
+        private const val MIN_FRAME_INTERVAL_MS = 220L
+        private const val AUTO_RELOCK_COOLDOWN_MS = 5000L
     }
 
     private lateinit var windowManager: WindowManager
@@ -65,6 +69,11 @@ class ChessOverlayService : Service() {
 
     private val frameLock = Any()
     private var latestFullScreen: Bitmap? = null
+    @Volatile private var captureActive = false
+    @Volatile private var forceNextFrame = false
+    @Volatile private var lastFrameCopyMs = 0L
+    @Volatile private var overlayOffsetX = 0
+    @Volatile private var overlayOffsetY = 0
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var scanJob: Job? = null
@@ -80,6 +89,9 @@ class ChessOverlayService : Service() {
     private var running = false
     private var whiteOnBottom = true
     private var arrowBoardFingerprint: FloatArray? = null
+    private var idleBoardFingerprint: FloatArray? = null
+    private var idleSkipCount = 0
+    private var lastAutoRelockMs = 0L
     private var lastShownResult: EngineResult? = null
     private var lastShownSide: Char = 'w'
 
@@ -181,6 +193,12 @@ class ChessOverlayService : Service() {
             setOnImageAvailableListener({ reader ->
                 val img = try { reader.acquireLatestImage() } catch (_: Exception) { null } ?: return@setOnImageAvailableListener
                 try {
+                    val now = SystemClock.elapsedRealtime()
+                    val shouldCopy = forceNextFrame || (captureActive && (now - lastFrameCopyMs >= MIN_FRAME_INTERVAL_MS))
+                    if (!shouldCopy) return@setOnImageAvailableListener
+                    lastFrameCopyMs = now
+                    forceNextFrame = false
+
                     val plane = img.planes[0]
                     val pixelStride = plane.pixelStride
                     val rowPadding = plane.rowStride - pixelStride * screenW
@@ -226,6 +244,10 @@ class ChessOverlayService : Service() {
             }
         }
         windowManager.addView(arrowOverlay, arrowParams)
+        arrowOverlay.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            updateOverlayOffsetOnMain()
+        }
+        arrowOverlay.post { updateOverlayOffsetOnMain() }
 
         hudView = LayoutInflater.from(this).inflate(R.layout.layout_floating_hud, null)
         statusDot = hudView.findViewById(R.id.statusDot)
@@ -256,6 +278,7 @@ class ChessOverlayService : Service() {
                 btnFit.setTextColor(Color.parseColor("#10B981"))
                 arrowParams.flags = arrowParams.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
                 windowManager.updateViewLayout(arrowOverlay, arrowParams)
+                captureActive = false
                 if (running) {
                     scanJob?.cancel()
                     arrowOverlay.bestMoveUci = null
@@ -268,32 +291,46 @@ class ChessOverlayService : Service() {
                 windowManager.updateViewLayout(arrowOverlay, arrowParams)
                 manualBoardLocked = true
 
-                // Pixel-snap the manually fitted box onto the 8x8 grid
+                // Wait briefly so the pink alignment grid disappears before capturing & snapping
                 serviceScope.launch {
+                    delay(140L)
+                    forceNextFrame = true
+                    withContext(Dispatchers.Main) { arrowOverlay.invalidate() }
+                    delay(140L)
                     val full = copyLatestFullScreen()
+                    var blockedDiag: String? = null
                     if (full != null) {
-                        val loc = IntArray(2)
-                        withContext(Dispatchers.Main) { arrowOverlay.getLocationOnScreen(loc) }
-                        val screenRect = RectF(
-                            boardRect.left + loc[0], boardRect.top + loc[1],
-                            boardRect.right + loc[0], boardRect.bottom + loc[1]
-                        )
-                        val snapped = detector.snapRectToBoard(full, screenRect)
-                        full.recycle()
-                        val overlayRect = RectF(
-                            snapped.left - loc[0], snapped.top - loc[1],
-                            snapped.right - loc[0], snapped.bottom - loc[1]
-                        )
-                        boardRect = overlayRect
-                        withContext(Dispatchers.Main) {
-                            arrowOverlay.boardRect = RectF(overlayRect)
+                        withContext(Dispatchers.Main) { updateOverlayOffsetOnMain() }
+                        if (detector.isProtectedOrBlankFrame(full)) {
+                            blockedDiag = detector.lastDiag
+                            full.recycle()
+                        } else {
+                            val screenRect = RectF(
+                                boardRect.left + overlayOffsetX, boardRect.top + overlayOffsetY,
+                                boardRect.right + overlayOffsetX, boardRect.bottom + overlayOffsetY
+                            )
+                            val snapped = detector.snapRectToBoard(full, screenRect)
+                            full.recycle()
+                            val overlayRect = RectF(
+                                snapped.left - overlayOffsetX, snapped.top - overlayOffsetY,
+                                snapped.right - overlayOffsetX, snapped.bottom - overlayOffsetY
+                            )
+                            boardRect = overlayRect
+                            withContext(Dispatchers.Main) {
+                                arrowOverlay.boardRect = RectF(overlayRect)
+                            }
                         }
                     }
                     withContext(Dispatchers.Main) {
                         if (running) {
                             detector.resetTracking()
                             arrowBoardFingerprint = null
+                            idleBoardFingerprint = null
+                            idleSkipCount = 0
                             startAutoLoop()
+                        } else if (blockedDiag != null) {
+                            arrowOverlay.evalText = blockedDiag
+                            setDotColor("#EF4444")
                         } else {
                             arrowOverlay.evalText = "Box snapped — tap Start"
                         }
@@ -425,8 +462,17 @@ class ChessOverlayService : Service() {
         btnClose.setOnClickListener { stopSelf() }
     }
 
+    private fun updateOverlayOffsetOnMain() {
+        val loc = IntArray(2)
+        arrowOverlay.getLocationOnScreen(loc)
+        overlayOffsetX = loc[0]
+        overlayOffsetY = loc[1]
+    }
+
     private fun triggerForceRescan() {
         arrowBoardFingerprint = null
+        idleBoardFingerprint = null
+        idleSkipCount = 0
         lastShownResult = null
         detector.resetTracking()
         arrowOverlay.bestMoveUci = null
@@ -445,7 +491,9 @@ class ChessOverlayService : Service() {
 
     private fun toggleStart(btnStart: TextView) {
         running = !running
+        captureActive = running
         if (running) {
+            forceNextFrame = true
             btnStart.text = "Stop"
             btnStart.setTextColor(Color.parseColor("#F87171"))
             arrowOverlay.bestMoveUci = null
@@ -455,6 +503,8 @@ class ChessOverlayService : Service() {
             hudMiniEval?.text = "Scan"
             setDotColor("#F59E0B")
             arrowBoardFingerprint = null
+            idleBoardFingerprint = null
+            idleSkipCount = 0
             lastShownResult = null
             detector.resetTracking()
             startAutoLoop()
@@ -468,11 +518,15 @@ class ChessOverlayService : Service() {
             hudMiniEval?.text = "Idle"
             setDotColor("#64748B")
             arrowBoardFingerprint = null
+            idleBoardFingerprint = null
+            idleSkipCount = 0
         }
     }
 
     private fun startAutoLoop() {
         scanJob?.cancel()
+        captureActive = true
+        forceNextFrame = true
         scanJob = serviceScope.launch {
             if (!detector.initModel(this@ChessOverlayService)) {
                 withContext(Dispatchers.Main) {
@@ -482,36 +536,63 @@ class ChessOverlayService : Service() {
                 return@launch
             }
 
+            withContext(Dispatchers.Main) { updateOverlayOffsetOnMain() }
+
             // Step 1: Use manually locked box if set, otherwise auto-detect board & side using fenshot
             var ready = false
-            if (manualBoardLocked) {
+            while (isActive && running && manualBoardLocked && !ready) {
                 val crop = captureBoardBitmap()
-                if (crop != null) {
-                    whiteOnBottom = detector.inferWhiteOnBottom(crop) ?: detectWhiteOnBottomFallback(crop)
-                    detector.calibrateFromStartPosition(crop, whiteOnBottom)
+                if (crop == null) {
+                    forceNextFrame = true
+                    delay(200L)
+                    continue
+                }
+                if (detector.isProtectedOrBlankFrame(crop)) {
+                    val diag = detector.lastDiag
                     crop.recycle()
                     withContext(Dispatchers.Main) {
-                        arrowOverlay.boardRect = RectF(boardRect)
-                        arrowOverlay.whiteOnBottom = whiteOnBottom
-                        arrowOverlay.evalText = if (whiteOnBottom) "White ready" else "Black ready"
-                        hudView.findViewById<TextView>(R.id.btnHudFlipSide)?.text =
-                            if (whiteOnBottom) "Side: W" else "Side: B"
-                        setDotColor("#10B981")
+                        arrowOverlay.evalText = diag
+                        hudMiniEval?.text = "Blocked"
+                        setDotColor("#EF4444")
                     }
-                    ready = true
+                    delay(1500L)
+                    continue
                 }
+                whiteOnBottom = detector.inferWhiteOnBottom(crop) ?: detectWhiteOnBottomFallback(crop)
+                detector.calibrateFromStartPosition(crop, whiteOnBottom)
+                crop.recycle()
+                withContext(Dispatchers.Main) {
+                    arrowOverlay.boardRect = RectF(boardRect)
+                    arrowOverlay.whiteOnBottom = whiteOnBottom
+                    arrowOverlay.evalText = if (whiteOnBottom) "White ready" else "Black ready"
+                    hudView.findViewById<TextView>(R.id.btnHudFlipSide)?.text =
+                        if (whiteOnBottom) "Side: W" else "Side: B"
+                    setDotColor("#10B981")
+                }
+                ready = true
             }
 
+            var detectFailCount = 0
             while (isActive && running && !ready) {
                 val full = copyLatestFullScreen()
                 if (full != null) {
+                    if (detector.isProtectedOrBlankFrame(full)) {
+                        val diag = detector.lastDiag
+                        full.recycle()
+                        withContext(Dispatchers.Main) {
+                            arrowOverlay.evalText = diag
+                            hudMiniEval?.text = "Blocked"
+                            setDotColor("#EF4444")
+                        }
+                        delay(1500L)
+                        continue
+                    }
                     val detected = detector.autoDetectBoardRect(full)
                     if (detected != null) {
-                        val loc = IntArray(2)
-                        withContext(Dispatchers.Main) { arrowOverlay.getLocationOnScreen(loc) }
+                        withContext(Dispatchers.Main) { updateOverlayOffsetOnMain() }
                         val overlayRect = RectF(
-                            detected.left - loc[0], detected.top - loc[1],
-                            detected.right - loc[0], detected.bottom - loc[1]
+                            detected.left - overlayOffsetX, detected.top - overlayOffsetY,
+                            detected.right - overlayOffsetX, detected.bottom - overlayOffsetY
                         )
                         boardRect = overlayRect
                         val crop = cropFromFull(full, detected)
@@ -530,6 +611,7 @@ class ChessOverlayService : Service() {
                             ready = true
                         }
                     } else {
+                        detectFailCount++
                         val diag = detector.lastDiag
                         if (diag.isNotEmpty()) {
                             withContext(Dispatchers.Main) {
@@ -538,15 +620,34 @@ class ChessOverlayService : Service() {
                         }
                     }
                     full.recycle()
+                } else {
+                    forceNextFrame = true
                 }
-                if (!ready) delay(350L)
+                if (!ready) delay(min(2000L, 450L + detectFailCount * 350L))
             }
 
-            // Step 2: Watch for real moves (ignoring piece-tap selection highlights!)
+            // Step 2: Watch for real moves (ignoring piece-tap selection highlights & sleeping when static)
             var emptyCycles = 0
             while (isActive && running) {
                 val boardBmp = captureBoardBitmap()
                 if (boardBmp != null) {
+                    if (detector.isProtectedOrBlankFrame(boardBmp)) {
+                        val diag = detector.lastDiag
+                        boardBmp.recycle()
+                        arrowBoardFingerprint = null
+                        idleBoardFingerprint = null
+                        idleSkipCount = 0
+                        withContext(Dispatchers.Main) {
+                            arrowOverlay.bestMoveUci = null
+                            arrowOverlay.secondMoveUci = null
+                            arrowOverlay.evalText = diag
+                            hudMiniEval?.text = "Blocked"
+                            setDotColor("#EF4444")
+                        }
+                        delay(1500L)
+                        continue
+                    }
+
                     val fp = boardFingerprint(boardBmp)
                     val prevArrowFp = arrowBoardFingerprint
 
@@ -557,10 +658,12 @@ class ChessOverlayService : Service() {
                             val stillSame = detector.matchesLastPlacement(boardBmp, whiteOnBottom)
                             boardBmp.recycle()
                             if (stillSame) {
-                                delay(220L)
+                                delay(260L)
                                 continue
                             }
                             arrowBoardFingerprint = null
+                            idleBoardFingerprint = null
+                            idleSkipCount = 0
                             withContext(Dispatchers.Main) {
                                 arrowOverlay.bestMoveUci = null
                                 arrowOverlay.secondMoveUci = null
@@ -570,15 +673,29 @@ class ChessOverlayService : Service() {
                             delay(350L)
                         } else {
                             boardBmp.recycle()
-                            delay(200L)
+                            delay(260L)
                         }
                         continue
                     }
+
+                    // Skip expensive ONNX inference when waiting on enemy turn and board pixels are unchanged
+                    val prevIdleFp = idleBoardFingerprint
+                    if (prevIdleFp != null && (detector.lastDiag == "Same pos" || detector.lastDiag == "OK")) {
+                        val idleChanged = countChangedSquares(fp, prevIdleFp, 10.0f)
+                        if (idleChanged == 0 && idleSkipCount < 8) {
+                            idleSkipCount++
+                            boardBmp.recycle()
+                            delay(300L)
+                            continue
+                        }
+                    }
+                    idleSkipCount = 0
 
                     val pos = detector.detectNewPositionIfSettled(boardBmp, whiteOnBottom)
                     boardBmp.recycle()
                     if (pos != null) {
                         emptyCycles = 0
+                        idleBoardFingerprint = fp
                         val mySide = if (whiteOnBottom) 'w' else 'b'
                         if (pos.sideToMove != mySide) {
                             withContext(Dispatchers.Main) {
@@ -610,10 +727,13 @@ class ChessOverlayService : Service() {
                                     arrowOverlay.evalText = "Retrying..."
                                     setDotColor("#F59E0B")
                                     detector.resetTracking()
+                                    idleBoardFingerprint = null
                                 }
                             }
                             if (result != null) {
                                 delay(240L)
+                                forceNextFrame = true
+                                delay(80L)
                                 captureBoardBitmap()?.let { afterArrow ->
                                     arrowBoardFingerprint = boardFingerprint(afterArrow)
                                     afterArrow.recycle()
@@ -622,38 +742,46 @@ class ChessOverlayService : Service() {
                         }
                     } else {
                         val diag = detector.lastDiag
-                        // Never silently freeze on "White ready" — surface live diagnostics & auto-relock if scrolled
-                        if (diag != "Same pos" && diag != "Settling...") {
+                        if (diag == "Same pos") {
+                            idleBoardFingerprint = fp
+                        } else if (diag != "Settling...") {
+                            idleBoardFingerprint = null
                             emptyCycles++
                             if (emptyCycles == 6 && diag.isNotEmpty()) {
                                 withContext(Dispatchers.Main) {
                                     arrowOverlay.evalText = diag
                                     setDotColor("#F59E0B")
                                 }
-                            } else if (emptyCycles >= 16 && !manualBoardLocked) {
+                            } else if (
+                                emptyCycles >= 20 &&
+                                !manualBoardLocked &&
+                                SystemClock.elapsedRealtime() - lastAutoRelockMs >= AUTO_RELOCK_COOLDOWN_MS
+                            ) {
                                 emptyCycles = 0
+                                lastAutoRelockMs = SystemClock.elapsedRealtime()
                                 val full = copyLatestFullScreen()
                                 if (full != null) {
-                                    val redetected = detector.autoDetectBoardRect(full)
-                                    if (redetected != null) {
-                                        val loc = IntArray(2)
-                                        withContext(Dispatchers.Main) { arrowOverlay.getLocationOnScreen(loc) }
-                                        val overlayRect = RectF(
-                                            redetected.left - loc[0], redetected.top - loc[1],
-                                            redetected.right - loc[0], redetected.bottom - loc[1]
-                                        )
-                                        boardRect = overlayRect
-                                        val crop = cropFromFull(full, redetected)
-                                        if (crop != null) {
-                                            whiteOnBottom = detector.inferWhiteOnBottom(crop) ?: whiteOnBottom
-                                            crop.recycle()
-                                        }
-                                        detector.resetTracking()
-                                        withContext(Dispatchers.Main) {
-                                            arrowOverlay.boardRect = RectF(overlayRect)
-                                            arrowOverlay.whiteOnBottom = whiteOnBottom
-                                            arrowOverlay.evalText = "Re-locked"
-                                            setDotColor("#10B981")
+                                    if (!detector.isProtectedOrBlankFrame(full)) {
+                                        val redetected = detector.autoDetectBoardRect(full)
+                                        if (redetected != null) {
+                                            withContext(Dispatchers.Main) { updateOverlayOffsetOnMain() }
+                                            val overlayRect = RectF(
+                                                redetected.left - overlayOffsetX, redetected.top - overlayOffsetY,
+                                                redetected.right - overlayOffsetX, redetected.bottom - overlayOffsetY
+                                            )
+                                            boardRect = overlayRect
+                                            val crop = cropFromFull(full, redetected)
+                                            if (crop != null) {
+                                                whiteOnBottom = detector.inferWhiteOnBottom(crop) ?: whiteOnBottom
+                                                crop.recycle()
+                                            }
+                                            detector.resetTracking()
+                                            withContext(Dispatchers.Main) {
+                                                arrowOverlay.boardRect = RectF(overlayRect)
+                                                arrowOverlay.whiteOnBottom = whiteOnBottom
+                                                arrowOverlay.evalText = "Re-locked"
+                                                setDotColor("#10B981")
+                                            }
                                         }
                                     }
                                     full.recycle()
@@ -661,8 +789,10 @@ class ChessOverlayService : Service() {
                             }
                         }
                     }
+                } else {
+                    forceNextFrame = true
                 }
-                delay(180L)
+                delay(220L)
             }
         }
     }
@@ -732,11 +862,9 @@ class ChessOverlayService : Service() {
     }
 
     private fun captureBoardBitmap(): Bitmap? {
-        val loc = IntArray(2)
-        arrowOverlay.getLocationOnScreen(loc)
         val screenRect = RectF(
-            boardRect.left + loc[0], boardRect.top + loc[1],
-            boardRect.right + loc[0], boardRect.bottom + loc[1]
+            boardRect.left + overlayOffsetX, boardRect.top + overlayOffsetY,
+            boardRect.right + overlayOffsetX, boardRect.bottom + overlayOffsetY
         )
         return synchronized(frameLock) {
             val full = latestFullScreen ?: return@synchronized null
@@ -746,6 +874,7 @@ class ChessOverlayService : Service() {
     }
 
     override fun onDestroy() {
+        captureActive = false
         scanJob?.cancel()
         serviceScope.cancel()
         stockfish.stop()
