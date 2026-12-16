@@ -827,6 +827,98 @@ object ChessRules {
         return sb.toString()
     }
 
+    data class ParsedPgn(
+        val initialFen: String,
+        val movesUci: List<String>,
+        val whiteName: String,
+        val blackName: String,
+        val opening: String
+    )
+
+    /**
+     * Parses any pasted PGN (Chess.com / Lichess / standard PGN) or raw FEN string
+     * into an initial FEN + validated UCI move list for offline Game Review.
+     */
+    fun parsePgnOrFen(rawText: String): ParsedPgn? {
+        val text = rawText.trim()
+        if (text.isEmpty()) return null
+
+        // Check if user pasted a raw FEN directly
+        if (!text.contains("[") && text.count { it == '/' } == 7 && !text.contains("1.")) {
+            val parsed = parseFen(text) ?: return null
+            return ParsedPgn(parsed.toFen(), emptyList(), "White", "Black", "Custom Position")
+        }
+
+        var initialFen = START_FEN
+        var whiteName = "White"
+        var blackName = "Black"
+        var opening = ""
+
+        val headerRegex = Regex("""\[(\w+)\s+"([^"]*)"\]""")
+        for (m in headerRegex.findAll(text)) {
+            when (m.groupValues[1]) {
+                "FEN" -> initialFen = m.groupValues[2].trim()
+                "White" -> whiteName = m.groupValues[2].trim().ifEmpty { "White" }
+                "Black" -> blackName = m.groupValues[2].trim().ifEmpty { "Black" }
+                "Opening", "ECOUrl" -> if (opening.isEmpty()) opening = m.groupValues[2].trim()
+            }
+        }
+
+        // Strip headers, comments {...}, semicolon comments, NAGs $1, and recursive variations (...)
+        var body = text.replace(headerRegex, " ")
+        body = body.replace(Regex("""\{[^}]*\}"""), " ")
+        body = body.replace(Regex(""";[^\n]*"""), " ")
+        // Strip nested parentheses variations
+        repeat(4) { body = body.replace(Regex("""\([^()]*\)"""), " ") }
+        body = body.replace(Regex("""\$\d+"""), " ")
+
+        val startState = parseFen(initialFen) ?: parseFen(START_FEN)!!
+        var cur = startState
+        val uciList = ArrayList<String>(80)
+
+        val tokens = body.split(Regex("\\s+"))
+        for (rawTok in tokens) {
+            var tok = rawTok.trim()
+            if (tok.isEmpty()) continue
+            if (tok in setOf("1-0", "0-1", "1/2-1/2", "*")) break
+            // Strip leading move numbers like "1." or "12..." or "1.e4"
+            if (tok.matches(Regex("""^\d+\.+$"""))) continue
+            tok = tok.replace(Regex("""^\d+\.+"""), "")
+            if (tok.isEmpty()) continue
+            // Strip trailing annotations like !, ?, !?, !!, ??, +/#
+            val clean = tok.trimEnd('!', '?')
+            if (clean.isEmpty()) continue
+
+            val move = sanToLegalMove(cur, clean) ?: break
+            uciList.add(move.uci)
+            cur = applyMove(cur, move)
+        }
+
+        val detectedOpening = OpeningBook.detectOpeningName(startState.toFen(), uciList)
+            .ifBlank { opening.substringAfterLast('/').replace('-', ' ') }
+
+        return ParsedPgn(
+            initialFen = startState.toFen(),
+            movesUci = uciList,
+            whiteName = whiteName,
+            blackName = blackName,
+            opening = detectedOpening
+        )
+    }
+
+    fun sanToLegalMove(state: BoardState, sanInput: String): LegalMove? {
+        val legal = generateLegalMoves(state)
+        val norm = sanInput.replace("+", "").replace("#", "").replace("0", "O").trim()
+        // Also accept raw UCI move like "e2e4"
+        legal.firstOrNull { it.uci.equals(norm, ignoreCase = true) }?.let { return it }
+
+        for (m in legal) {
+            val s = moveToSan(state, m, legal).replace("+", "").replace("#", "")
+            if (s == norm) return m
+        }
+        return null
+    }
+
     private val KNIGHT_DIRS = arrayOf(
         intArrayOf(-2, -1), intArrayOf(-2, 1), intArrayOf(-1, -2), intArrayOf(-1, 2),
         intArrayOf(1, -2), intArrayOf(1, 2), intArrayOf(2, -1), intArrayOf(2, 1)

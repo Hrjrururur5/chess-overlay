@@ -98,6 +98,8 @@ class LiveMoveReviewer {
         prevSecondWhiteCp: Int?,
         afterBestWhiteCp: Int,
         afterSecondWhiteCp: Int?,
+        pvAfterMove: List<String> = emptyList(),
+        bestPvBefore: List<String> = emptyList(),
         isBookPosition: Boolean = false,
         recordIntoSession: Boolean = true
     ): LiveMoveReview {
@@ -167,33 +169,21 @@ class LiveMoveReviewer {
             else -> MoveGrade.MISTAKE
         }
 
-        val bestSan = if (stateBefore != null && prevBestUci != null) {
-            ChessRules.uciToSan(stateBefore, prevBestUci)
-        } else null
-
         val whoPrefix = if (isMyMove) "" else "Opp "
         val headline = "$whoPrefix${grade.title}!  $san"
-        val detail = when (grade) {
-            MoveGrade.BRILLIANT -> "True sacrifice — engine-verified!!"
-            MoveGrade.GREAT -> "Only winning move in a sharp spot!"
-            MoveGrade.TRICKY -> if (cplDrop <= 25) {
-                "Sharp trap — opponent has only 1 safe reply!"
-            } else {
-                "Tricky trap! Easy for opponent to blunder"
-            }
-            MoveGrade.BOOK -> "Standard opening theory"
-            MoveGrade.BEST -> "Top engine move"
-            MoveGrade.EXCELLENT -> "Strong practical move"
-            MoveGrade.GOOD -> "Solid continuation"
-            MoveGrade.INACCURACY -> if (bestSan != null) "Better was $bestSan" else "Slight inaccuracy"
-            MoveGrade.MISTAKE -> if (bestSan != null) "Missed $bestSan (-${fmtPawns(cplDrop)})" else "Costly mistake"
-            MoveGrade.MISS -> if (bestSan != null) "Missed winning $bestSan!" else "Missed a winning chance!"
-            MoveGrade.BLUNDER -> if (!isMyMove) {
-                "Punish it! (+${fmtPawns(cplDrop)})"
-            } else if (bestSan != null) {
-                "Blunder! Best was $bestSan"
-            } else "Major blunder!"
-        }
+        val detail = CoachExplainer.explainMove(
+            stateBefore = stateBefore,
+            stateAfter = stateAfter,
+            playedUci = playedUci,
+            bestUci = prevBestUci,
+            grade = grade,
+            moverSide = moverSide,
+            isMyMove = isMyMove,
+            cplDrop = cplDrop,
+            pvAfterMove = pvAfterMove,
+            bestPvBefore = bestPvBefore,
+            myAfterCp = myAfter
+        )
 
         if (isMyMove && recordIntoSession) recordMyGrade(grade)
 

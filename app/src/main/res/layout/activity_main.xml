@@ -1,606 +1,800 @@
 <?xml version="1.0" encoding="utf-8"?>
-<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#070B12"
-    android:fillViewport="true">
+    android:background="#302E2B"
+    android:orientation="vertical">
 
+    <!-- Chess.com Top App Header -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:gravity="center_horizontal"
-        android:orientation="vertical"
-        android:paddingHorizontal="18dp"
-        android:paddingTop="22dp"
-        android:paddingBottom="32dp">
+        android:background="#262421"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingHorizontal="14dp"
+        android:paddingVertical="11dp">
 
         <ImageView
-            android:layout_width="68dp"
-            android:layout_height="68dp"
-            android:contentDescription="ChessVision Icon"
+            android:layout_width="32dp"
+            android:layout_height="32dp"
+            android:contentDescription="Logo"
             android:src="@drawable/ic_chessvision_logo" />
 
-        <TextView
-            android:layout_width="wrap_content"
+        <LinearLayout
+            android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:layout_marginTop="10dp"
-            android:letterSpacing="-0.02"
-            android:text="ChessVision Suite"
-            android:textColor="#F8FAFC"
-            android:textSize="25sp"
-            android:textStyle="bold" />
+            android:layout_marginStart="9dp"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="ChessVision"
+                android:textColor="#FFFFFF"
+                android:textSize="17sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Stockfish 19 Offline Suite"
+                android:textColor="#81B64C"
+                android:textSize="10sp"
+                android:textStyle="bold" />
+        </LinearLayout>
 
         <TextView
+            android:id="@+id/btnBoardTheme"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
-            android:background="@drawable/bg_badge_emerald"
-            android:paddingHorizontal="12dp"
-            android:paddingVertical="4dp"
-            android:text="MAGNUS STOCKFISH 19  •  V3 PRO SUITE"
-            android:textColor="#34D399"
+            android:layout_marginEnd="6dp"
+            android:background="@drawable/bg_cc_chip"
+            android:paddingHorizontal="9dp"
+            android:paddingVertical="5dp"
+            android:text="Board: Green"
+            android:textColor="#E2E2E2"
             android:textSize="11sp"
             android:textStyle="bold" />
 
-        <!-- Readiness Card -->
+        <TextView
+            android:id="@+id/btnSoundToggle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:background="@drawable/bg_cc_chip"
+            android:paddingHorizontal="9dp"
+            android:paddingVertical="5dp"
+            android:text="Sound: ON"
+            android:textColor="#81B64C"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+
+    <!-- Scrollable Tab Content Area -->
+    <ScrollView
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:fillViewport="true">
+
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="18dp"
-            android:background="@drawable/bg_card_surface"
             android:orientation="vertical"
-            android:padding="15dp">
+            android:padding="14dp">
 
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="SYSTEM STATUS"
-                android:textColor="#64748B"
-                android:textSize="11sp"
-                android:textStyle="bold" />
-
-            <TextView
-                android:id="@+id/tvStatusOverlay"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="7dp"
-                android:text="Checking overlay permission..."
-                android:textColor="#E2E8F0"
-                android:textSize="13sp" />
-
-            <TextView
-                android:id="@+id/tvStatusEngine"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
-                android:text="Checking Stockfish binary..."
-                android:textColor="#E2E8F0"
-                android:textSize="13sp" />
-
-            <TextView
-                android:id="@+id/tvStatusModel"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
-                android:text="Checking ONNX model..."
-                android:textColor="#E2E8F0"
-                android:textSize="13sp" />
-        </LinearLayout>
-
-        <!-- 9 GM Personas & Target Review Accuracy Card -->
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="13dp"
-            android:background="@drawable/bg_card_surface"
-            android:orientation="vertical"
-            android:padding="15dp">
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="PLAYER PERSONA (9 GM STYLES)"
-                android:textColor="#64748B"
-                android:textSize="11sp"
-                android:textStyle="bold" />
-
-            <!-- Row 1 -->
+            <!-- ================= TAB 1: HOME ================= -->
             <LinearLayout
+                android:id="@+id/tabHome"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="9dp"
-                android:orientation="horizontal">
+                android:orientation="vertical">
 
-                <TextView
-                    android:id="@+id/personaMax"
-                    android:layout_width="0dp"
+                <!-- Unreviewed Game Alert Card (Exit-Proof Recovery!) -->
+                <LinearLayout
+                    android:id="@+id/homeUnreviewedCard"
+                    android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginEnd="6dp"
-                    android:layout_weight="1"
-                    android:background="@drawable/bg_chip"
-                    android:gravity="center"
-                    android:paddingVertical="8dp"
-                    android:text="SF Max"
-                    android:textColor="#94A3B8"
-                    android:textSize="12sp"
-                    android:textStyle="bold" />
+                    android:layout_marginBottom="12dp"
+                    android:background="@drawable/bg_cc_card"
+                    android:orientation="vertical"
+                    android:padding="14dp"
+                    android:visibility="gone">
 
-                <TextView
-                    android:id="@+id/personaMagnus"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginEnd="6dp"
-                    android:layout_weight="1"
-                    android:background="@drawable/bg_chip_active"
-                    android:gravity="center"
-                    android:paddingVertical="8dp"
-                    android:text="Magnus"
-                    android:textColor="#F8FAFC"
-                    android:textSize="12sp"
-                    android:textStyle="bold" />
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="★ GAME REVIEW READY"
+                        android:textColor="#81B64C"
+                        android:textSize="11sp"
+                        android:textStyle="bold" />
 
-                <TextView
-                    android:id="@+id/personaFischer"
-                    android:layout_width="0dp"
+                    <TextView
+                        android:id="@+id/tvHomeUnreviewedTitle"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:text="Last Game Ready for Review"
+                        android:textColor="#FFFFFF"
+                        android:textSize="15sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/tvHomeUnreviewedSub"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp"
+                        android:text=""
+                        android:textColor="#ABA9A6"
+                        android:textSize="12sp" />
+
+                    <TextView
+                        android:id="@+id/btnHomeReviewNow"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:background="@drawable/bg_cc_btn_green"
+                        android:gravity="center"
+                        android:paddingVertical="11dp"
+                        android:text="Review Last Game"
+                        android:textColor="#FFFFFF"
+                        android:textSize="14sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+
+                <!-- Primary Chess.com Style Action Cards -->
+                <LinearLayout
+                    android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:background="@drawable/bg_chip"
-                    android:gravity="center"
-                    android:paddingVertical="8dp"
-                    android:text="Fischer"
-                    android:textColor="#94A3B8"
-                    android:textSize="12sp"
-                    android:textStyle="bold" />
+                    android:background="@drawable/bg_cc_card"
+                    android:orientation="vertical"
+                    android:padding="14dp">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="QUICK PLAY &amp; TOOLS"
+                        android:textColor="#8B8987"
+                        android:textSize="10sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/btnHomePlayBots"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:background="@drawable/bg_cc_btn_green"
+                        android:gravity="center"
+                        android:paddingVertical="13dp"
+                        android:text="Play Offline Bots (9 GM Styles)"
+                        android:textColor="#FFFFFF"
+                        android:textSize="15sp"
+                        android:textStyle="bold" />
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="9dp"
+                        android:orientation="horizontal">
+
+                        <TextView
+                            android:id="@+id/btnHomePuzzles"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_marginEnd="6dp"
+                            android:layout_weight="1"
+                            android:background="@drawable/bg_cc_btn_dark"
+                            android:gravity="center"
+                            android:paddingVertical="12dp"
+                            android:text="Puzzles"
+                            android:textColor="#FFFFFF"
+                            android:textSize="13sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/btnHomeImportPgn"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:background="@drawable/bg_cc_btn_dark"
+                            android:gravity="center"
+                            android:paddingVertical="12dp"
+                            android:text="Import PGN"
+                            android:textColor="#81B64C"
+                            android:textSize="13sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
+
+                    <TextView
+                        android:id="@+id/btnHomeQuickOverlay"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="9dp"
+                        android:background="@drawable/bg_cc_btn_dark"
+                        android:gravity="center"
+                        android:paddingVertical="12dp"
+                        android:text="Launch Floating Vision Overlay"
+                        android:textColor="#E2E2E2"
+                        android:textSize="13sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+
+                <!-- Offline Stats Row -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:orientation="horizontal">
+
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="6dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/bg_cc_card"
+                        android:gravity="center"
+                        android:orientation="vertical"
+                        android:padding="12dp">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="PUZZLE ELO"
+                            android:textColor="#8B8987"
+                            android:textSize="10sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/tvHomePuzzleElo"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="3dp"
+                            android:text="1200"
+                            android:textColor="#81B64C"
+                            android:textSize="20sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:background="@drawable/bg_cc_card"
+                        android:gravity="center"
+                        android:orientation="vertical"
+                        android:padding="12dp">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="SAVED GAMES"
+                            android:textColor="#8B8987"
+                            android:textSize="10sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/tvHomeSavedGames"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="3dp"
+                            android:text="0"
+                            android:textColor="#FFFFFF"
+                            android:textSize="20sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
+                </LinearLayout>
+
+                <!-- Recent Games Preview -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:background="@drawable/bg_cc_card"
+                    android:orientation="vertical"
+                    android:padding="13dp">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="RECENT GAMES"
+                        android:textColor="#8B8987"
+                        android:textSize="10sp"
+                        android:textStyle="bold" />
+
+                    <LinearLayout
+                        android:id="@+id/homeRecentContainer"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:orientation="vertical" />
+                </LinearLayout>
             </LinearLayout>
 
-            <!-- Row 2 -->
+            <!-- ================= TAB 2: PLAY BOTS ================= -->
             <LinearLayout
+                android:id="@+id/tabBots"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="7dp"
-                android:orientation="horizontal">
-
-                <TextView
-                    android:id="@+id/personaKasparov"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginEnd="6dp"
-                    android:layout_weight="1"
-                    android:background="@drawable/bg_chip"
-                    android:gravity="center"
-                    android:paddingVertical="8dp"
-                    android:text="Kasparov"
-                    android:textColor="#94A3B8"
-                    android:textSize="12sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:id="@+id/personaKarpov"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginEnd="6dp"
-                    android:layout_weight="1"
-                    android:background="@drawable/bg_chip"
-                    android:gravity="center"
-                    android:paddingVertical="8dp"
-                    android:text="Karpov"
-                    android:textColor="#94A3B8"
-                    android:textSize="12sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:id="@+id/personaTal"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:background="@drawable/bg_chip"
-                    android:gravity="center"
-                    android:paddingVertical="8dp"
-                    android:text="Tal"
-                    android:textColor="#94A3B8"
-                    android:textSize="12sp"
-                    android:textStyle="bold" />
-            </LinearLayout>
-
-            <!-- Row 3 -->
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="7dp"
-                android:orientation="horizontal">
-
-                <TextView
-                    android:id="@+id/personaHikaru"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginEnd="6dp"
-                    android:layout_weight="1"
-                    android:background="@drawable/bg_chip"
-                    android:gravity="center"
-                    android:paddingVertical="8dp"
-                    android:text="Hikaru"
-                    android:textColor="#94A3B8"
-                    android:textSize="12sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:id="@+id/personaGambit"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginEnd="6dp"
-                    android:layout_weight="1"
-                    android:background="@drawable/bg_chip"
-                    android:gravity="center"
-                    android:paddingVertical="8dp"
-                    android:text="Gambit"
-                    android:textColor="#94A3B8"
-                    android:textSize="12sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:id="@+id/personaHuman"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:background="@drawable/bg_chip"
-                    android:gravity="center"
-                    android:paddingVertical="8dp"
-                    android:text="Human Elo"
-                    android:textColor="#94A3B8"
-                    android:textSize="12sp"
-                    android:textStyle="bold" />
-            </LinearLayout>
-
-            <!-- Human Elo Slider -->
-            <LinearLayout
-                android:id="@+id/humanEloContainer"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
                 android:orientation="vertical"
                 android:visibility="gone">
 
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:orientation="horizontal">
+                    android:background="@drawable/bg_cc_card"
+                    android:orientation="vertical"
+                    android:padding="14dp">
 
                     <TextView
-                        android:layout_width="0dp"
+                        android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:text="Target Rating"
-                        android:textColor="#94A3B8"
+                        android:text="CHOOSE YOUR SIDE"
+                        android:textColor="#8B8987"
+                        android:textSize="10sp"
+                        android:textStyle="bold" />
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:orientation="horizontal">
+
+                        <TextView
+                            android:id="@+id/chipBotSideWhite"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_marginEnd="6dp"
+                            android:layout_weight="1"
+                            android:background="@drawable/bg_cc_chip_active"
+                            android:gravity="center"
+                            android:paddingVertical="8dp"
+                            android:text="Play White"
+                            android:textColor="#FFFFFF"
+                            android:textSize="12sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/chipBotSideBlack"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:background="@drawable/bg_cc_chip"
+                            android:gravity="center"
+                            android:paddingVertical="8dp"
+                            android:text="Play Black"
+                            android:textColor="#C3C1BE"
+                            android:textSize="12sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
+                </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/botRosterContainer"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:orientation="vertical" />
+            </LinearLayout>
+
+            <!-- ================= TAB 3: OFFLINE PUZZLES ================= -->
+            <LinearLayout
+                android:id="@+id/tabPuzzles"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:visibility="gone">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:background="@drawable/bg_cc_card"
+                    android:orientation="vertical"
+                    android:padding="15dp">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="OFFLINE TACTICS TRAINER"
+                        android:textColor="#81B64C"
+                        android:textSize="11sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/tvTabPuzzleSummary"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:text="Rating: 1200  •  Solved: 0  •  Rush Best: 0"
+                        android:textColor="#FFFFFF"
+                        android:textSize="14sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:text="Includes curated Forks, Pins, Skewers, Sacrifices, Mates, plus mistakes automatically extracted from your own games."
+                        android:textColor="#ABA9A6"
                         android:textSize="12sp" />
 
                     <TextView
-                        android:id="@+id/tvHumanElo"
-                        android:layout_width="wrap_content"
+                        android:id="@+id/btnStartStandardPuzzles"
+                        android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:text="1550 Elo"
-                        android:textColor="#F472B6"
-                        android:textSize="13sp"
+                        android:layout_marginTop="14dp"
+                        android:background="@drawable/bg_cc_btn_green"
+                        android:gravity="center"
+                        android:paddingVertical="13dp"
+                        android:text="Solve Rated Offline Puzzles"
+                        android:textColor="#FFFFFF"
+                        android:textSize="14sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/btnStartPuzzleRush"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="9dp"
+                        android:background="@drawable/bg_cc_btn_dark"
+                        android:gravity="center"
+                        android:paddingVertical="12dp"
+                        android:text="Puzzle Rush (3-Strike Survival)"
+                        android:textColor="#F0C15C"
+                        android:textSize="14sp"
                         android:textStyle="bold" />
                 </LinearLayout>
-
-                <SeekBar
-                    android:id="@+id/seekHumanElo"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="5dp"
-                    android:max="15"
-                    android:progress="2"
-                    android:progressTint="#EC4899"
-                    android:thumbTint="#F472B6" />
             </LinearLayout>
 
-            <!-- Target Review Accuracy Controller -->
+            <!-- ================= TAB 4: GAME REVIEW & VAULT ================= -->
             <LinearLayout
-                android:id="@+id/targetAccuracyContainer"
+                android:id="@+id/tabReview"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="13dp"
-                android:orientation="vertical">
+                android:orientation="vertical"
+                android:visibility="gone">
 
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal">
+                    android:background="@drawable/bg_cc_card"
+                    android:orientation="vertical"
+                    android:padding="14dp">
 
                     <TextView
-                        android:layout_width="0dp"
+                        android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:text="TARGET REVIEW ACCURACY"
-                        android:textColor="#64748B"
+                        android:text="UNLIMITED OFFLINE GAME REVIEW"
+                        android:textColor="#81B64C"
                         android:textSize="11sp"
                         android:textStyle="bold" />
 
                     <TextView
-                        android:id="@+id/tvTargetAccuracy"
-                        android:layout_width="wrap_content"
+                        android:id="@+id/btnReviewImportPgn"
+                        android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:text="84% (Realistic)"
-                        android:textColor="#34D399"
+                        android:layout_marginTop="10dp"
+                        android:background="@drawable/bg_cc_btn_green"
+                        android:gravity="center"
+                        android:paddingVertical="12dp"
+                        android:text="Paste PGN / FEN for Game Review"
+                        android:textColor="#FFFFFF"
+                        android:textSize="14sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/btnOpenAnalysis"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:background="@drawable/bg_cc_btn_dark"
+                        android:gravity="center"
+                        android:paddingVertical="11dp"
+                        android:text="Open Free Analysis Board"
+                        android:textColor="#FFFFFF"
                         android:textSize="13sp"
                         android:textStyle="bold" />
                 </LinearLayout>
 
-                <SeekBar
-                    android:id="@+id/seekTargetAccuracy"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="5dp"
-                    android:max="35"
-                    android:progress="19"
-                    android:progressTint="#10B981"
-                    android:thumbTint="#34D399" />
-
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="7dp"
-                    android:orientation="horizontal">
+                    android:layout_marginTop="12dp"
+                    android:background="@drawable/bg_cc_card"
+                    android:orientation="vertical"
+                    android:padding="14dp">
 
-                    <TextView
-                        android:id="@+id/chipAcc76"
-                        android:layout_width="0dp"
+                    <LinearLayout
+                        android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginEnd="6dp"
-                        android:layout_weight="1"
-                        android:background="@drawable/bg_chip"
-                        android:gravity="center"
-                        android:paddingVertical="6dp"
-                        android:text="76%"
-                        android:textColor="#CBD5E1"
-                        android:textSize="11sp"
-                        android:textStyle="bold" />
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
 
-                    <TextView
-                        android:id="@+id/chipAcc84"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_marginEnd="6dp"
-                        android:layout_weight="1"
-                        android:background="@drawable/bg_chip"
-                        android:gravity="center"
-                        android:paddingVertical="6dp"
-                        android:text="84%"
-                        android:textColor="#CBD5E1"
-                        android:textSize="11sp"
-                        android:textStyle="bold" />
+                        <TextView
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:text="GAME ARCHIVE (EXIT-PROOF)"
+                            android:textColor="#8B8987"
+                            android:textSize="10sp"
+                            android:textStyle="bold" />
 
-                    <TextView
-                        android:id="@+id/chipAcc90"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_marginEnd="6dp"
-                        android:layout_weight="1"
-                        android:background="@drawable/bg_chip"
-                        android:gravity="center"
-                        android:paddingVertical="6dp"
-                        android:text="90%"
-                        android:textColor="#CBD5E1"
-                        android:textSize="11sp"
-                        android:textStyle="bold" />
+                        <TextView
+                            android:id="@+id/tvVaultCount"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="0 games"
+                            android:textColor="#8B8987"
+                            android:textSize="11sp" />
+                    </LinearLayout>
 
-                    <TextView
-                        android:id="@+id/chipAccMax"
-                        android:layout_width="0dp"
+                    <LinearLayout
+                        android:id="@+id/vaultGamesContainer"
+                        android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:background="@drawable/bg_chip"
-                        android:gravity="center"
-                        android:paddingVertical="6dp"
-                        android:text="100%"
-                        android:textColor="#CBD5E1"
-                        android:textSize="11sp"
-                        android:textStyle="bold" />
+                        android:layout_marginTop="8dp"
+                        android:orientation="vertical" />
                 </LinearLayout>
             </LinearLayout>
 
-            <!-- Mode Switches: Coach Hint Mode & Human Book -->
+            <!-- ================= TAB 5: FLOATING OVERLAY SETUP ================= -->
             <LinearLayout
+                android:id="@+id/tabOverlay"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
-                android:orientation="horizontal">
+                android:orientation="vertical"
+                android:visibility="gone">
 
-                <TextView
-                    android:id="@+id/chipCoachMode"
-                    android:layout_width="0dp"
+                <!-- Status Card -->
+                <LinearLayout
+                    android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginEnd="6dp"
-                    android:layout_weight="1"
-                    android:background="@drawable/bg_chip"
-                    android:gravity="center"
-                    android:paddingVertical="8dp"
-                    android:text="Mode: Auto Arrows"
-                    android:textColor="#CBD5E1"
-                    android:textSize="11sp"
+                    android:background="@drawable/bg_cc_card"
+                    android:orientation="vertical"
+                    android:padding="14dp">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="SYSTEM STATUS"
+                        android:textColor="#8B8987"
+                        android:textSize="10sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/tvStatusOverlay"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:text="Checking overlay permission..."
+                        android:textColor="#E2E2E2"
+                        android:textSize="13sp" />
+
+                    <TextView
+                        android:id="@+id/tvStatusEngine"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="3dp"
+                        android:text="Checking Stockfish..."
+                        android:textColor="#E2E2E2"
+                        android:textSize="13sp" />
+
+                    <TextView
+                        android:id="@+id/tvStatusModel"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="3dp"
+                        android:text="Checking ONNX..."
+                        android:textColor="#E2E2E2"
+                        android:textSize="13sp" />
+                </LinearLayout>
+
+                <!-- 9 GM Personas & Accuracy Card -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:background="@drawable/bg_cc_card"
+                    android:orientation="vertical"
+                    android:padding="14dp">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="OVERLAY PERSONA (9 GM STYLES)"
+                        android:textColor="#8B8987"
+                        android:textSize="10sp"
+                        android:textStyle="bold" />
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:orientation="horizontal">
+
+                        <TextView android:id="@+id/personaMax" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_marginEnd="6dp" android:layout_weight="1" android:background="@drawable/bg_cc_chip" android:gravity="center" android:paddingVertical="8dp" android:text="SF Max" android:textColor="#C3C1BE" android:textSize="12sp" android:textStyle="bold" />
+                        <TextView android:id="@+id/personaMagnus" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_marginEnd="6dp" android:layout_weight="1" android:background="@drawable/bg_cc_chip_active" android:gravity="center" android:paddingVertical="8dp" android:text="Magnus" android:textColor="#FFFFFF" android:textSize="12sp" android:textStyle="bold" />
+                        <TextView android:id="@+id/personaFischer" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:background="@drawable/bg_cc_chip" android:gravity="center" android:paddingVertical="8dp" android:text="Fischer" android:textColor="#C3C1BE" android:textSize="12sp" android:textStyle="bold" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:orientation="horizontal">
+
+                        <TextView android:id="@+id/personaKasparov" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_marginEnd="6dp" android:layout_weight="1" android:background="@drawable/bg_cc_chip" android:gravity="center" android:paddingVertical="8dp" android:text="Kasparov" android:textColor="#C3C1BE" android:textSize="12sp" android:textStyle="bold" />
+                        <TextView android:id="@+id/personaKarpov" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_marginEnd="6dp" android:layout_weight="1" android:background="@drawable/bg_cc_chip" android:gravity="center" android:paddingVertical="8dp" android:text="Karpov" android:textColor="#C3C1BE" android:textSize="12sp" android:textStyle="bold" />
+                        <TextView android:id="@+id/personaTal" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:background="@drawable/bg_cc_chip" android:gravity="center" android:paddingVertical="8dp" android:text="Tal" android:textColor="#C3C1BE" android:textSize="12sp" android:textStyle="bold" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:orientation="horizontal">
+
+                        <TextView android:id="@+id/personaHikaru" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_marginEnd="6dp" android:layout_weight="1" android:background="@drawable/bg_cc_chip" android:gravity="center" android:paddingVertical="8dp" android:text="Hikaru" android:textColor="#C3C1BE" android:textSize="12sp" android:textStyle="bold" />
+                        <TextView android:id="@+id/personaGambit" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_marginEnd="6dp" android:layout_weight="1" android:background="@drawable/bg_cc_chip" android:gravity="center" android:paddingVertical="8dp" android:text="Gambit" android:textColor="#C3C1BE" android:textSize="12sp" android:textStyle="bold" />
+                        <TextView android:id="@+id/personaHuman" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:background="@drawable/bg_cc_chip" android:gravity="center" android:paddingVertical="8dp" android:text="Human Elo" android:textColor="#C3C1BE" android:textSize="12sp" android:textStyle="bold" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:id="@+id/humanEloContainer"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:orientation="vertical"
+                        android:visibility="gone">
+
+                        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal">
+                            <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="Target Rating" android:textColor="#ABA9A6" android:textSize="12sp" />
+                            <TextView android:id="@+id/tvHumanElo" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="1550 Elo" android:textColor="#81B64C" android:textSize="12sp" android:textStyle="bold" />
+                        </LinearLayout>
+
+                        <SeekBar android:id="@+id/seekHumanElo" android:layout_width="match_parent" android:layout_height="wrap_content" android:max="15" android:progress="2" android:progressTint="#81B64C" android:thumbTint="#81B64C" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:id="@+id/targetAccuracyContainer"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="11dp"
+                        android:orientation="vertical">
+
+                        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal">
+                            <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="TARGET REVIEW ACCURACY" android:textColor="#8B8987" android:textSize="10sp" android:textStyle="bold" />
+                            <TextView android:id="@+id/tvTargetAccuracy" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="84%" android:textColor="#81B64C" android:textSize="12sp" android:textStyle="bold" />
+                        </LinearLayout>
+
+                        <SeekBar android:id="@+id/seekTargetAccuracy" android:layout_width="match_parent" android:layout_height="wrap_content" android:max="35" android:progress="19" android:progressTint="#81B64C" android:thumbTint="#81B64C" />
+
+                        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="6dp" android:orientation="horizontal">
+                            <TextView android:id="@+id/chipAcc76" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_marginEnd="6dp" android:layout_weight="1" android:background="@drawable/bg_cc_chip" android:gravity="center" android:paddingVertical="6dp" android:text="76%" android:textColor="#C3C1BE" android:textSize="11sp" android:textStyle="bold" />
+                            <TextView android:id="@+id/chipAcc84" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_marginEnd="6dp" android:layout_weight="1" android:background="@drawable/bg_cc_chip" android:gravity="center" android:paddingVertical="6dp" android:text="84%" android:textColor="#C3C1BE" android:textSize="11sp" android:textStyle="bold" />
+                            <TextView android:id="@+id/chipAcc90" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_marginEnd="6dp" android:layout_weight="1" android:background="@drawable/bg_cc_chip" android:gravity="center" android:paddingVertical="6dp" android:text="90%" android:textColor="#C3C1BE" android:textSize="11sp" android:textStyle="bold" />
+                            <TextView android:id="@+id/chipAccMax" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:background="@drawable/bg_cc_chip" android:gravity="center" android:paddingVertical="6dp" android:text="100%" android:textColor="#C3C1BE" android:textSize="11sp" android:textStyle="bold" />
+                        </LinearLayout>
+                    </LinearLayout>
+
+                    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="10dp" android:orientation="horizontal">
+                        <TextView android:id="@+id/chipCoachMode" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_marginEnd="6dp" android:layout_weight="1" android:background="@drawable/bg_cc_chip" android:gravity="center" android:paddingVertical="8dp" android:text="Mode: Auto Arrows" android:textColor="#C3C1BE" android:textSize="11sp" android:textStyle="bold" />
+                        <TextView android:id="@+id/chipHumanBook" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:background="@drawable/bg_cc_chip_active" android:gravity="center" android:paddingVertical="8dp" android:text="Opening Book: ON" android:textColor="#FFFFFF" android:textSize="11sp" android:textStyle="bold" />
+                    </LinearLayout>
+                </LinearLayout>
+
+                <!-- Engine Think Time -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:background="@drawable/bg_cc_card"
+                    android:orientation="vertical"
+                    android:padding="14dp">
+
+                    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal">
+                        <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="ENGINE THINK TIME" android:textColor="#8B8987" android:textSize="10sp" android:textStyle="bold" />
+                        <TextView android:id="@+id/tvThinkTime" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="800 ms" android:textColor="#81B64C" android:textSize="13sp" android:textStyle="bold" />
+                    </LinearLayout>
+
+                    <SeekBar android:id="@+id/seekThinkTime" android:layout_width="match_parent" android:layout_height="wrap_content" android:max="25" android:progress="6" android:progressTint="#81B64C" android:thumbTint="#81B64C" />
+
+                    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="6dp" android:orientation="horizontal">
+                        <TextView android:id="@+id/chipFast" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_marginEnd="6dp" android:layout_weight="1" android:background="@drawable/bg_cc_chip" android:gravity="center" android:paddingVertical="7dp" android:text="Fast 400ms" android:textColor="#C3C1BE" android:textSize="11sp" />
+                        <TextView android:id="@+id/chipBalanced" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_marginEnd="6dp" android:layout_weight="1" android:background="@drawable/bg_cc_chip" android:gravity="center" android:paddingVertical="7dp" android:text="800ms" android:textColor="#C3C1BE" android:textSize="11sp" />
+                        <TextView android:id="@+id/chipDeep" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:background="@drawable/bg_cc_chip" android:gravity="center" android:paddingVertical="7dp" android:text="Deep 1.5s" android:textColor="#C3C1BE" android:textSize="11sp" />
+                    </LinearLayout>
+                </LinearLayout>
+
+                <androidx.appcompat.widget.AppCompatButton
+                    android:id="@+id/btnOverlayPermission"
+                    android:layout_width="match_parent"
+                    android:layout_height="48dp"
+                    android:layout_marginTop="12dp"
+                    android:background="@drawable/bg_cc_btn_dark"
+                    android:text="1. Allow Display Over Other Apps"
+                    android:textAllCaps="false"
+                    android:textColor="#FFFFFF"
+                    android:textSize="13sp"
                     android:textStyle="bold" />
 
-                <TextView
-                    android:id="@+id/chipHumanBook"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:background="@drawable/bg_chip_active"
-                    android:gravity="center"
-                    android:paddingVertical="8dp"
-                    android:text="Opening Book: ON"
-                    android:textColor="#F8FAFC"
-                    android:textSize="11sp"
-                    android:textStyle="bold" />
-            </LinearLayout>
-        </LinearLayout>
-
-        <!-- Engine Think Time Card -->
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="13dp"
-            android:background="@drawable/bg_card_surface"
-            android:orientation="vertical"
-            android:padding="15dp">
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:gravity="center_vertical"
-                android:orientation="horizontal">
-
-                <TextView
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:text="ENGINE THINK TIME"
-                    android:textColor="#64748B"
-                    android:textSize="11sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:id="@+id/tvThinkTime"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="800 ms"
-                    android:textColor="#F472B6"
+                <androidx.appcompat.widget.AppCompatButton
+                    android:id="@+id/btnLaunchOverlay"
+                    android:layout_width="match_parent"
+                    android:layout_height="52dp"
+                    android:layout_marginTop="10dp"
+                    android:background="@drawable/bg_cc_btn_green"
+                    android:text="Launch Floating Overlay"
+                    android:textAllCaps="false"
+                    android:textColor="#FFFFFF"
                     android:textSize="15sp"
                     android:textStyle="bold" />
             </LinearLayout>
-
-            <SeekBar
-                android:id="@+id/seekThinkTime"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                android:max="25"
-                android:progress="6"
-                android:progressTint="#A855F7"
-                android:thumbTint="#F472B6" />
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                android:orientation="horizontal">
-
-                <TextView
-                    android:id="@+id/chipFast"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginEnd="8dp"
-                    android:layout_weight="1"
-                    android:background="@drawable/bg_chip"
-                    android:gravity="center"
-                    android:paddingVertical="7dp"
-                    android:text="Fast 400ms"
-                    android:textColor="#CBD5E1"
-                    android:textSize="12sp" />
-
-                <TextView
-                    android:id="@+id/chipBalanced"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginEnd="8dp"
-                    android:layout_weight="1"
-                    android:background="@drawable/bg_chip"
-                    android:gravity="center"
-                    android:paddingVertical="7dp"
-                    android:text="800ms"
-                    android:textColor="#CBD5E1"
-                    android:textSize="12sp" />
-
-                <TextView
-                    android:id="@+id/chipDeep"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:background="@drawable/bg_chip"
-                    android:gravity="center"
-                    android:paddingVertical="7dp"
-                    android:text="Deep 1.5s"
-                    android:textColor="#CBD5E1"
-                    android:textSize="12sp" />
-            </LinearLayout>
         </LinearLayout>
+    </ScrollView>
 
-        <androidx.appcompat.widget.AppCompatButton
-            android:id="@+id/btnOverlayPermission"
-            android:layout_width="match_parent"
-            android:layout_height="50dp"
-            android:layout_marginTop="16dp"
-            android:background="@drawable/bg_btn_secondary"
-            android:text="1. Allow Display Over Other Apps"
-            android:textAllCaps="false"
-            android:textColor="#F8FAFC"
-            android:textSize="14sp"
+    <!-- Exact Chess.com Bottom Navigation Bar -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="56dp"
+        android:background="#211F1C"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingHorizontal="4dp">
+
+        <TextView
+            android:id="@+id/navHome"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:gravity="center"
+            android:text="Home"
+            android:textColor="#81B64C"
+            android:textSize="12sp"
             android:textStyle="bold" />
 
-        <androidx.appcompat.widget.AppCompatButton
-            android:id="@+id/btnLaunchOverlay"
-            android:layout_width="match_parent"
-            android:layout_height="52dp"
-            android:layout_marginTop="10dp"
-            android:background="@drawable/bg_btn_primary"
-            android:text="Launch Floating Overlay"
-            android:textAllCaps="false"
-            android:textColor="#FFFFFF"
-            android:textSize="15sp"
+        <TextView
+            android:id="@+id/navBots"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:gravity="center"
+            android:text="Bots"
+            android:textColor="#8B8987"
+            android:textSize="12sp"
             android:textStyle="bold" />
 
-        <androidx.appcompat.widget.AppCompatButton
-            android:id="@+id/btnOpenAnalysis"
-            android:layout_width="match_parent"
-            android:layout_height="48dp"
-            android:layout_marginTop="10dp"
-            android:background="@drawable/bg_btn_secondary"
-            android:text="Open Interactive Analysis Board"
-            android:textAllCaps="false"
-            android:textColor="#E2E8F0"
-            android:textSize="14sp"
+        <TextView
+            android:id="@+id/navPuzzles"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:gravity="center"
+            android:text="Puzzles"
+            android:textColor="#8B8987"
+            android:textSize="12sp"
             android:textStyle="bold" />
 
-        <!-- Game Vault Card -->
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="15dp"
-            android:background="@drawable/bg_card_surface"
-            android:orientation="vertical"
-            android:padding="15dp">
+        <TextView
+            android:id="@+id/navReview"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:gravity="center"
+            android:text="Review"
+            android:textColor="#8B8987"
+            android:textSize="12sp"
+            android:textStyle="bold" />
 
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:gravity="center_vertical"
-                android:orientation="horizontal">
-
-                <TextView
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:text="GAME VAULT &amp; MISTAKE TRAINER"
-                    android:textColor="#A78BFA"
-                    android:textSize="11sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:id="@+id/tvVaultCount"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="0 games"
-                    android:textColor="#64748B"
-                    android:textSize="11sp" />
-            </LinearLayout>
-
-            <LinearLayout
-                android:id="@+id/vaultGamesContainer"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                android:orientation="vertical" />
-        </LinearLayout>
+        <TextView
+            android:id="@+id/navOverlay"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:gravity="center"
+            android:text="Overlay"
+            android:textColor="#8B8987"
+            android:textSize="12sp"
+            android:textStyle="bold" />
     </LinearLayout>
-</ScrollView>
+</LinearLayout>

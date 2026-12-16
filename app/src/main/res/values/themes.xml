@@ -1,8 +1,9 @@
 <resources>
     <style name="Theme.ChessVisionOverlay" parent="Theme.Material3.Dark.NoActionBar">
-        <item name="colorPrimary">#22C55E</item>
-        <item name="colorOnPrimary">#052E16</item>
-        <item name="android:statusBarColor">#0B0F17</item>
-        <item name="android:navigationBarColor">#0B0F17</item>
+        <item name="colorPrimary">#81B64C</item>
+        <item name="colorOnPrimary">#FFFFFF</item>
+        <item name="android:windowBackground">#302E2B</item>
+        <item name="android:statusBarColor">#262421</item>
+        <item name="android:navigationBarColor">#211F1C</item>
     </style>
 </resources>

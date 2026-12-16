@@ -1285,6 +1285,7 @@ class ChessOverlayService : Service() {
                                             prevSecondWhiteCp = prevSecWCp,
                                             afterBestWhiteCp = nowWhiteCp,
                                             afterSecondWhiteCp = nowSecondWhiteCp,
+                                            pvAfterMove = threatRes.pvMoves,
                                             isBookPosition = lastMyTurnWasBook
                                         )
                                         recordGradeAtPly(curState.moveHistory.size - 1, myReview.grade)
@@ -1393,6 +1394,7 @@ class ChessOverlayService : Service() {
                                         prevSecondWhiteCp = lastEnemySecondWhiteCp,
                                         afterBestWhiteCp = nowWhiteCp,
                                         afterSecondWhiteCp = nowSecWhiteCp,
+                                        pvAfterMove = result.pvMoves,
                                         isBookPosition = false
                                     )
                                     recordGradeAtPly(curState.moveHistory.size - 1, oppReview.grade)

@@ -27,6 +27,14 @@
             android:name=".AnalysisActivity"
             android:exported="false" />
 
+        <activity
+            android:name=".BotPlayActivity"
+            android:exported="false" />
+
+        <activity
+            android:name=".PuzzleActivity"
+            android:exported="false" />
+
         <service
             android:name=".ChessOverlayService"
             android:enabled="true"
