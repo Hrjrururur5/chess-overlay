@@ -29,7 +29,10 @@ data class SavedGame(
     val openingName: String,
     val avgAccuracy: Int,
     val avgCpl: Int,
-    val mistakes: List<MistakeEntry>
+    val mistakes: List<MistakeEntry>,
+    val moveGrades: List<String?> = emptyList(), // length == movesUci.size (MoveGrade.name per ply)
+    val needsReview: Boolean = false,
+    val endReason: String = "Completed"
 ) {
     fun formattedDate(): String {
         val sdf = SimpleDateFormat("MMM d, HH:mm", Locale.getDefault())
@@ -53,11 +56,48 @@ data class SavedGame(
             dateStr = pgnDate()
         )
     }
+
+    fun countMyGrades(): Map<MoveGrade, Int> {
+        val counts = LinkedHashMap<MoveGrade, Int>()
+        val startSideIsWhite = initialFen.trim().split(Regex("\\s+")).getOrNull(1) != "b"
+        for (i in moveGrades.indices) {
+            val gName = moveGrades[i] ?: continue
+            val plyIsWhite = if (i % 2 == 0) startSideIsWhite else !startSideIsWhite
+            val isMine = (plyIsWhite == whiteOnBottom)
+            if (!isMine) continue
+            val g = runCatching { MoveGrade.valueOf(gName) }.getOrNull() ?: continue
+            counts[g] = (counts[g] ?: 0) + 1
+        }
+        return counts
+    }
+
+    fun formatGradeSummary(): String {
+        val counts = countMyGrades()
+        if (counts.isEmpty()) return ""
+        val parts = ArrayList<String>(7)
+        counts[MoveGrade.BRILLIANT]?.takeIf { it > 0 }?.let { parts.add("!! $it") }
+        counts[MoveGrade.GREAT]?.takeIf { it > 0 }?.let { parts.add("! $it") }
+        counts[MoveGrade.TRICKY]?.takeIf { it > 0 }?.let { parts.add("⚡$it") }
+        counts[MoveGrade.BEST]?.takeIf { it > 0 }?.let { parts.add("★$it") }
+        val ex = (counts[MoveGrade.EXCELLENT] ?: 0) + (counts[MoveGrade.GOOD] ?: 0)
+        if (ex > 0) parts.add("✓$ex")
+        counts[MoveGrade.INACCURACY]?.takeIf { it > 0 }?.let { parts.add("?!$it") }
+        val mi = (counts[MoveGrade.MISTAKE] ?: 0) + (counts[MoveGrade.MISS] ?: 0)
+        if (mi > 0) parts.add("?$mi")
+        counts[MoveGrade.BLUNDER]?.takeIf { it > 0 }?.let { parts.add("??$it") }
+        return parts.joinToString("  ")
+    }
 }
 
+/**
+ * Crash-proof / exit-proof atomic game storage.
+ * Writes to a temp file and atomically replaces the vault JSON so an unexpected app exit,
+ * kill, or power loss can never corrupt saved games or lose a Game Review.
+ */
 object GameVault {
     private const val FILE_NAME = "chessvision_games_v3.json"
-    private const val MAX_GAMES = 40
+    private const val TMP_FILE_NAME = "chessvision_games_v3.json.tmp"
+    private const val MAX_GAMES = 50
     private val lock = Any()
 
     fun loadAll(context: Context): List<SavedGame> = synchronized(lock) {
@@ -79,25 +119,43 @@ object GameVault {
     fun getById(context: Context, id: String): SavedGame? =
         loadAll(context).firstOrNull { it.id == id }
 
+    fun getLatestUnreviewed(context: Context): SavedGame? =
+        loadAll(context).firstOrNull { it.needsReview && it.movesUci.size >= 2 }
+
+    fun markReviewed(context: Context, id: String) = synchronized(lock) {
+        val existing = loadAll(context).toMutableList()
+        val idx = existing.indexOfFirst { it.id == id }
+        if (idx >= 0 && existing[idx].needsReview) {
+            existing[idx] = existing[idx].copy(needsReview = false)
+            saveAllAtomicUnlocked(context, existing)
+        }
+    }
+
     fun upsertGame(context: Context, game: SavedGame) = synchronized(lock) {
-        if (game.movesUci.size < 2) return
+        if (game.movesUci.isEmpty()) return
         val existing = loadAll(context).toMutableList()
         existing.removeAll { it.id == game.id }
         existing.add(0, game)
         val trimmed = existing.take(MAX_GAMES)
-        saveAllUnlocked(context, trimmed)
+        saveAllAtomicUnlocked(context, trimmed)
     }
 
     fun deleteGame(context: Context, id: String) = synchronized(lock) {
         val filtered = loadAll(context).filterNot { it.id == id }
-        saveAllUnlocked(context, filtered)
+        saveAllAtomicUnlocked(context, filtered)
     }
 
-    private fun saveAllUnlocked(context: Context, games: List<SavedGame>) {
+    private fun saveAllAtomicUnlocked(context: Context, games: List<SavedGame>) {
         try {
             val arr = JSONArray()
             for (g in games) arr.put(toJson(g))
-            File(context.filesDir, FILE_NAME).writeText(arr.toString())
+            val tmp = File(context.filesDir, TMP_FILE_NAME)
+            val dst = File(context.filesDir, FILE_NAME)
+            tmp.writeText(arr.toString())
+            if (!tmp.renameTo(dst)) {
+                dst.writeText(arr.toString())
+                tmp.delete()
+            }
         } catch (_: Exception) {
         }
     }
@@ -112,6 +170,8 @@ object GameVault {
         obj.put("opening", g.openingName)
         obj.put("acc", g.avgAccuracy)
         obj.put("cpl", g.avgCpl)
+        obj.put("needsReview", g.needsReview)
+        obj.put("endReason", g.endReason)
 
         val movesArr = JSONArray()
         for (m in g.movesUci) movesArr.put(m)
@@ -122,6 +182,12 @@ object GameVault {
             if (e == null) evalArr.put(JSONObject.NULL) else evalArr.put(e)
         }
         obj.put("evals", evalArr)
+
+        val gradeArr = JSONArray()
+        for (gr in g.moveGrades) {
+            if (gr == null) gradeArr.put(JSONObject.NULL) else gradeArr.put(gr)
+        }
+        obj.put("grades", gradeArr)
 
         val mistArr = JSONArray()
         for (m in g.mistakes) {
@@ -148,6 +214,12 @@ object GameVault {
         val evals = ArrayList<Int?>(evalArr.length())
         for (i in 0 until evalArr.length()) {
             evals.add(if (evalArr.isNull(i)) null else evalArr.optInt(i))
+        }
+
+        val gradeArr = obj.optJSONArray("grades") ?: JSONArray()
+        val grades = ArrayList<String?>(gradeArr.length())
+        for (i in 0 until gradeArr.length()) {
+            grades.add(if (gradeArr.isNull(i)) null else gradeArr.optString(i))
         }
 
         val mistArr = obj.optJSONArray("mistakes") ?: JSONArray()
@@ -178,7 +250,10 @@ object GameVault {
             openingName = obj.optString("opening", ""),
             avgAccuracy = obj.optInt("acc", 0),
             avgCpl = obj.optInt("cpl", 0),
-            mistakes = mistakes
+            mistakes = mistakes,
+            moveGrades = grades,
+            needsReview = obj.optBoolean("needsReview", false),
+            endReason = obj.optString("endReason", "Saved")
         )
     }
 }

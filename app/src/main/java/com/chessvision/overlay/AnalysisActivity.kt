@@ -30,10 +30,15 @@ class AnalysisActivity : AppCompatActivity() {
     private lateinit var tvTrainerPrompt: TextView
     private lateinit var tvTrainerFeedback: TextView
     private lateinit var btnDeleteOrReset: TextView
+    private lateinit var reviewSummaryCard: LinearLayout
+    private lateinit var tvReviewHeader: TextView
+    private lateinit var tvReviewGrades: TextView
+    private lateinit var btnRunFullReview: TextView
 
     private lateinit var stockfish: StockfishEngine
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var evalJob: Job? = null
+    private var fullReviewJob: Job? = null
 
     private var savedGame: SavedGame? = null
     private var initialFen: String = ChessRules.START_FEN
@@ -41,6 +46,7 @@ class AnalysisActivity : AppCompatActivity() {
     private var states = mutableListOf<BoardState>()
     private var sans = mutableListOf<String>()
     private var evalsWhiteCp = mutableListOf<Int?>()
+    private var moveGrades = mutableListOf<String?>()
     private var currentPly: Int = 0
 
     // Mistake Trainer state
@@ -65,6 +71,10 @@ class AnalysisActivity : AppCompatActivity() {
         tvTrainerPrompt = findViewById(R.id.tvTrainerPrompt)
         tvTrainerFeedback = findViewById(R.id.tvTrainerFeedback)
         btnDeleteOrReset = findViewById(R.id.btnDeleteGame)
+        reviewSummaryCard = findViewById(R.id.reviewSummaryCard)
+        tvReviewHeader = findViewById(R.id.tvReviewHeader)
+        tvReviewGrades = findViewById(R.id.tvReviewGrades)
+        btnRunFullReview = findViewById(R.id.btnRunFullReview)
 
         stockfish = StockfishEngine(this)
 
@@ -73,15 +83,19 @@ class AnalysisActivity : AppCompatActivity() {
 
         if (savedGame != null) {
             val g = savedGame!!
+            GameVault.markReviewed(this, g.id)
             initialFen = g.initialFen
             movesUci = g.movesUci.toMutableList()
             evalsWhiteCp = g.evalsWhiteCp.toMutableList()
+            moveGrades = g.moveGrades.toMutableList()
             boardView.whiteOnBottom = g.whiteOnBottom
             trainerMistakes = g.mistakes
             tvTitle.text = g.openingName.ifBlank { "Saved Game" }
             val accPart = if (g.avgAccuracy > 0) " • ~${g.avgAccuracy}% acc" else ""
-            tvSubtitle.text = "${g.formattedDate()} • ${g.persona}$accPart"
+            tvSubtitle.text = "${g.formattedDate()} • ${g.persona}$accPart • ${g.endReason}"
             btnDeleteOrReset.text = "Delete"
+            reviewSummaryCard.visibility = View.VISIBLE
+            refreshReviewSummaryCard(g)
             if (trainerMistakes.isNotEmpty()) {
                 btnTrainer.visibility = View.VISIBLE
                 btnTrainer.text = "Train (${trainerMistakes.size})"
@@ -185,6 +199,10 @@ class AnalysisActivity : AppCompatActivity() {
             }
         }
 
+        btnRunFullReview.setOnClickListener {
+            runFullStockfishGameReview()
+        }
+
         evalGraph.mistakePlies = trainerMistakes.map { it.plyIndex + 1 }.toSet()
         evalGraph.onPlySelected = { ply ->
             exitTrainerIfActive()
@@ -246,9 +264,15 @@ class AnalysisActivity : AppCompatActivity() {
         currentPly = ply.coerceIn(0, states.lastIndex)
         val st = states[currentPly]
         boardView.boardState = st
-        boardView.lastMoveUci = if (currentPly > 0) movesUci.getOrNull(currentPly - 1) else null
+        val lastUci = if (currentPly > 0) movesUci.getOrNull(currentPly - 1) else null
+        boardView.lastMoveUci = lastUci
         boardView.hintOriginSquare = null
         boardView.bestArrowUci = null
+        val gradeName = if (currentPly > 0) moveGrades.getOrNull(currentPly - 1) else null
+        val gradeEnum = gradeName?.let { runCatching { MoveGrade.valueOf(it) }.getOrNull() }
+        boardView.moveGradeBadge = if (lastUci != null && lastUci.length >= 4 && gradeEnum != null) {
+            lastUci.substring(2, 4) to gradeEnum
+        } else null
         evalGraph.currentPly = currentPly
         renderMoveListText()
 
@@ -258,6 +282,130 @@ class AnalysisActivity : AppCompatActivity() {
         }
 
         analyzeCurrentState(st)
+    }
+
+    private fun refreshReviewSummaryCard(g: SavedGame) {
+        val accStr = if (g.avgAccuracy > 0) "${g.avgAccuracy}% ACC" else "UNGRADED"
+        tvReviewHeader.text = "GAME REVIEW  •  $accStr  •  ${g.endReason.uppercase()}"
+        val summary = g.formatGradeSummary()
+        tvReviewGrades.text = if (summary.isNotBlank()) {
+            summary
+        } else {
+            "Tap Deep Review to grade every move with Stockfish 19"
+        }
+    }
+
+    private fun runFullStockfishGameReview() {
+        val g = savedGame ?: return
+        if (states.size <= 1) return
+        evalJob?.cancel()
+        fullReviewJob?.cancel()
+        btnRunFullReview.isEnabled = false
+        btnRunFullReview.text = "Reviewing..."
+
+        fullReviewJob = scope.launch {
+            val totalPlies = states.size
+            val topCps = arrayOfNulls<Int>(totalPlies)
+            val secCps = arrayOfNulls<Int>(totalPlies)
+            val bestUcis = arrayOfNulls<String>(totalPlies)
+
+            for (i in 0 until totalPlies) {
+                if (!isActive) break
+                tvReviewGrades.text = "Analyzing move ${i + 1}/$totalPlies with Stockfish 19..."
+                val st = states[i]
+                val res = stockfish.analyzeObjective(st.toUciPositionCommand(), st.toFen(), 130L)
+                if (res != null) {
+                    topCps[i] = res.topWhiteCp(st.sideToMove)
+                    secCps[i] = res.secondWhiteCp(st.sideToMove)
+                    bestUcis[i] = res.topEngineMove
+                    if (i < evalsWhiteCp.size) evalsWhiteCp[i] = topCps[i]
+                }
+            }
+
+            val reviewer = LiveMoveReviewer()
+            val newGrades = ArrayList<String?>(movesUci.size)
+            val newMistakes = ArrayList<MistakeEntry>()
+            val myAccs = ArrayList<Double>()
+            val myCpls = ArrayList<Int>()
+
+            for (plyIdx in movesUci.indices) {
+                val before = states[plyIdx]
+                val after = states[plyIdx + 1]
+                val played = movesUci[plyIdx]
+                val moverSide = before.sideToMove
+                val isMine = (moverSide == 'w') == g.whiteOnBottom
+                val afterCp = topCps[plyIdx + 1] ?: topCps[plyIdx] ?: 0
+                val isBook = plyIdx < 10 && OpeningBook.detectOpeningName(initialFen, movesUci.take(plyIdx + 1)).isNotBlank()
+
+                val rev = reviewer.classifyMove(
+                    stateBefore = before,
+                    stateAfter = after,
+                    playedUci = played,
+                    moverSide = moverSide,
+                    isMyMove = isMine,
+                    prevBestUci = bestUcis[plyIdx],
+                    prevBestWhiteCp = topCps[plyIdx],
+                    prevSecondWhiteCp = secCps[plyIdx],
+                    afterBestWhiteCp = afterCp,
+                    afterSecondWhiteCp = secCps[plyIdx + 1],
+                    isBookPosition = isBook,
+                    recordIntoSession = isMine
+                )
+                newGrades.add(rev.grade.name)
+
+                if (isMine && topCps[plyIdx] != null) {
+                    val sign = if (moverSide == 'w') 1 else -1
+                    val bCp = topCps[plyIdx]!! * sign
+                    val aCp = afterCp * sign
+                    myAccs.add(AccuracyGovernor.moveAccuracyPct(bCp, aCp))
+                    myCpls.add((bCp - aCp).coerceAtLeast(0))
+
+                    val bestUci = bestUcis[plyIdx]
+                    if (bestUci != null && played != bestUci && rev.cplDrop >= 130) {
+                        newMistakes.add(
+                            MistakeEntry(
+                                plyIndex = plyIdx,
+                                fenBefore = before.toFen(),
+                                playedUci = played,
+                                bestUci = bestUci,
+                                cplDrop = rev.cplDrop,
+                                evalBeforeCp = topCps[plyIdx]!!,
+                                evalAfterCp = afterCp
+                            )
+                        )
+                    }
+                }
+            }
+
+            moveGrades = newGrades
+            trainerMistakes = newMistakes
+            val finalAcc = if (myAccs.isNotEmpty()) myAccs.average().toInt() else g.avgAccuracy
+            val finalCpl = if (myCpls.isNotEmpty()) myCpls.average().toInt() else g.avgCpl
+
+            val updated = g.copy(
+                evalsWhiteCp = evalsWhiteCp.take(states.size),
+                avgAccuracy = finalAcc,
+                avgCpl = finalCpl,
+                mistakes = newMistakes,
+                moveGrades = newGrades,
+                needsReview = false
+            )
+            savedGame = updated
+            GameVault.upsertGame(this@AnalysisActivity, updated)
+
+            evalGraph.evalsWhiteCp = updated.evalsWhiteCp
+            evalGraph.mistakePlies = newMistakes.map { it.plyIndex + 1 }.toSet()
+            refreshReviewSummaryCard(updated)
+            tvSubtitle.text = "${updated.formattedDate()} • ${updated.persona} • $finalAcc% acc • ${updated.endReason}"
+            if (newMistakes.isNotEmpty()) {
+                btnTrainer.visibility = View.VISIBLE
+                btnTrainer.text = "Train (${newMistakes.size})"
+            }
+            btnRunFullReview.isEnabled = true
+            btnRunFullReview.text = "Re-Review"
+            goToPly(currentPly)
+            Toast.makeText(this@AnalysisActivity, "Full Game Review complete: $finalAcc% accuracy!", Toast.LENGTH_SHORT).show()
+        }
     }
 
     private fun analyzeCurrentState(st: BoardState) {
@@ -385,6 +533,7 @@ class AnalysisActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         evalJob?.cancel()
+        fullReviewJob?.cancel()
         scope.cancel()
         stockfish.stop()
         super.onDestroy()

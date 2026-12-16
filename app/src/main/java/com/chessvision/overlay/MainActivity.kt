@@ -333,17 +333,19 @@ class MainActivity : AppCompatActivity() {
 
             val topLine = TextView(this).apply {
                 val sideStr = if (g.whiteOnBottom) "♔ W" else "♚ B"
-                text = "${g.openingName.ifBlank { "Match" }}  •  $sideStr  •  ${g.movesUci.size} plies"
-                setTextColor(Color.parseColor("#F8FAFC"))
+                val reviewTag = if (g.needsReview) "★ REVIEW  •  " else ""
+                text = "$reviewTag${g.openingName.ifBlank { "Match" }}  •  $sideStr  •  ${g.movesUci.size} plies"
+                setTextColor(Color.parseColor(if (g.needsReview) "#34D399" else "#F8FAFC"))
                 textSize = 13f
                 setTypeface(typeface, android.graphics.Typeface.BOLD)
             }
 
             val subLine = TextView(this).apply {
-                val accStr = if (g.avgAccuracy > 0) "~${g.avgAccuracy}% acc" else "Analyzed"
-                val mistakeStr = if (g.mistakes.isNotEmpty()) "  •  ${g.mistakes.size} mistake(s) to train" else ""
-                text = "${g.formattedDate()}  •  ${g.persona}  •  $accStr$mistakeStr"
-                setTextColor(Color.parseColor(if (g.mistakes.isNotEmpty()) "#34D399" else "#94A3B8"))
+                val accStr = if (g.avgAccuracy > 0) "~${g.avgAccuracy}% acc" else g.endReason
+                val gradeStr = g.formatGradeSummary().takeIf { it.isNotBlank() }?.let { "  •  $it" } ?: ""
+                val mistakeStr = if (g.mistakes.isNotEmpty()) "  •  ${g.mistakes.size} mistake(s)" else ""
+                text = "${g.formattedDate()}  •  ${g.persona}  •  $accStr$gradeStr$mistakeStr"
+                setTextColor(Color.parseColor(if (g.needsReview || g.mistakes.isNotEmpty()) "#CBD5E1" else "#94A3B8"))
                 textSize = 11f
                 setPadding(0, (2 * density).toInt(), 0, 0)
             }

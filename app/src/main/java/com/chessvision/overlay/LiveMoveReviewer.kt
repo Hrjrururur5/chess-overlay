@@ -8,9 +8,9 @@ enum class MoveGrade(
     val colorHex: String,
     val tintArgb: Int
 ) {
-    BRILLIANT("Brilliant", "!!", "#1BADA6", 0x451BADA6),
-    GREAT("Great", "!", "#5C8BB0", 0x405C8BB0),
-    TRICKY("Tricky", "⚡", "#A855F7", 0x48A855F7),
+    BRILLIANT("Brilliant", "!!", "#1BADA6", 0x4C1BADA6),
+    GREAT("Great", "!", "#5C8BB0", 0x445C8BB0),
+    TRICKY("Tricky", "⚡", "#A855F7", 0x4AA855F7),
     BEST("Best", "★", "#81B64C", 0x3D81B64C),
     EXCELLENT("Excellent", "✓", "#96BC4B", 0x3896BC4B),
     BOOK("Book", "B", "#B8956A", 0x34B8956A),
@@ -33,12 +33,18 @@ data class LiveMoveReview(
 )
 
 /**
- * Live Chess.com-style Game Review classifier including the "Tricky" move classification.
- * Classifies every move right as it happens using pre-move & post-move Stockfish MultiPV data:
- * - Brilliant (!!): material sacrifice that keeps/improves a winning evaluation
- * - Great (!): found the sole critical move when #2 dropped >= 180cp
- * - Tricky (⚡): creates a razor-thin trap where opponent has only 1 safe reply (#1 - #2 >= 190cp)
- * - Best (★), Excellent (✓), Good (✓), Book, Inaccuracy (?!), Mistake (?), Miss (✗), Blunder (??)
+ * Strict Chess.com-style Game Review classifier including the "Tricky" move classification.
+ *
+ * Strict Brilliant (!!) criteria (eliminates false positives on normal defended moves):
+ * - Must NOT be in early opening theory (ply >= 8)
+ * - Position must NOT already be completely winning before the move (myBefore < 450cp)
+ * - Must be a TRUE material sacrifice:
+ *     (a) Moved piece (N/B/R/Q) lands on a square where the opponent can win net material
+ *         immediately (either undefended OR attacked by a strictly cheaper enemy piece like pawn/minor),
+ *         and was NOT just capturing an equal/higher piece, OR
+ *     (b) Leaves another high-value own piece (N/B/R/Q) hanging/winning-to-capture on the board!
+ * - Move must be top or near-top (isTopMove || cplDrop <= 15) AND keep a strong/winning eval (myAfter >= 100cp)
+ * - AND the sacrifice must actually matter (either only good move or clearly strong tactical shot).
  */
 class LiveMoveReviewer {
 
@@ -55,6 +61,9 @@ class LiveMoveReviewer {
     }
 
     @Synchronized
+    fun getGradeCountsSnapshot(): Map<MoveGrade, Int> = LinkedHashMap(myGradeCounts)
+
+    @Synchronized
     fun formatSummaryStrip(): String {
         if (myGradeCounts.isEmpty()) return "Review: play a move..."
         val br = myGradeCounts[MoveGrade.BRILLIANT] ?: 0
@@ -66,9 +75,9 @@ class LiveMoveReviewer {
         val mist = (myGradeCounts[MoveGrade.MISTAKE] ?: 0) + (myGradeCounts[MoveGrade.MISS] ?: 0)
         val bl = myGradeCounts[MoveGrade.BLUNDER] ?: 0
 
-        val parts = ArrayList<String>(7)
-        if (br > 0) parts.add("!!$br")
-        if (gr > 0) parts.add("!$gr")
+        val parts = ArrayList<String>(8)
+        if (br > 0) parts.add("!! $br")
+        if (gr > 0) parts.add("! $gr")
         if (tr > 0) parts.add("⚡$tr")
         if (be > 0) parts.add("★$be")
         if (ex > 0) parts.add("✓$ex")
@@ -89,12 +98,12 @@ class LiveMoveReviewer {
         prevSecondWhiteCp: Int?,
         afterBestWhiteCp: Int,
         afterSecondWhiteCp: Int?,
-        isBookPosition: Boolean = false
+        isBookPosition: Boolean = false,
+        recordIntoSession: Boolean = true
     ): LiveMoveReview {
         val san = if (stateBefore != null) ChessRules.uciToSan(stateBefore, playedUci) else playedUci
         val destSq = if (playedUci.length >= 4) playedUci.substring(2, 4) else "e4"
 
-        // Convert White-POV scores to mover's POV
         val sign = if (moverSide == 'w') 1 else -1
         val myBefore = (prevBestWhiteCp ?: afterBestWhiteCp) * sign
         val myAfter = afterBestWhiteCp * sign
@@ -104,49 +113,51 @@ class LiveMoveReviewer {
         val winAfter = AccuracyGovernor.winProbPct(myAfter)
         val winDrop = (winBefore - winAfter).coerceAtLeast(0.0)
 
-        // How narrow is the opponent's survival path AFTER our move? (Key signal for "Tricky"!)
-        // In afterState, opponent is to move, so opponent's best score = -afterBestWhiteCp * sign
         val oppBestCp = -afterBestWhiteCp * sign
         val oppSecondCp = if (afterSecondWhiteCp != null) -afterSecondWhiteCp * sign else null
         val oppNarrownessCp = if (oppSecondCp != null) (oppBestCp - oppSecondCp).coerceAtLeast(0) else 0
 
-        // How narrow was OUR decision BEFORE the move? (Key signal for "Great"!)
         val myPrevGapCp = if (prevBestWhiteCp != null && prevSecondWhiteCp != null) {
             ((prevBestWhiteCp - prevSecondWhiteCp) * sign).coerceAtLeast(0)
         } else 0
 
-        // Did mover leave a piece en prise / sacrifice material while keeping a strong position?
-        val isSacrifice = stateBefore != null && isLikelySacrifice(stateBefore, stateAfter, playedUci, moverSide)
         val isTopMove = (prevBestUci != null && playedUci.equals(prevBestUci, ignoreCase = true))
 
+        // Strict true sacrifice check (NEVER fires on normal defended trades or early opening)
+        val isTrueSacrifice = stateBefore != null &&
+            stateAfter.moveHistory.size >= 8 &&
+            myBefore in -180..440 &&
+            myAfter >= 100 &&
+            (isTopMove || cplDrop <= 14) &&
+            isGenuineMaterialSacrifice(stateBefore, stateAfter, playedUci, moverSide)
+
         val grade: MoveGrade = when {
-            // 1. Book move in early opening with minimal drop
+            // 1. Book move in opening theory
             isBookPosition && cplDrop <= 35 && stateAfter.moveHistory.size <= 10 -> MoveGrade.BOOK
 
-            // 2. Brilliant (!!): genuine sacrifice that is top/near-top and winning/strong
-            isSacrifice && (isTopMove || cplDrop <= 22) && myAfter >= 60 -> MoveGrade.BRILLIANT
+            // 2. Brilliant (!!): strict genuine sacrifice verified by engine
+            isTrueSacrifice -> MoveGrade.BRILLIANT
 
-            // 3. Blunder (??): huge eval or win-prob collapse
+            // 3. Blunder (??)
             cplDrop >= 230 || (winDrop >= 20.0 && cplDrop >= 150) -> MoveGrade.BLUNDER
 
-            // 4. Miss (✗): had a crushing advantage (>= +240) and let it slip to <= +80 without losing
+            // 4. Miss (✗)
             myBefore >= 240 && myAfter in -60..90 && cplDrop >= 170 -> MoveGrade.MISS
 
-            // 5. TRICKY (⚡): sets a sharp trap where opponent has ONLY 1 safe reply (gap >= 190cp),
-            //    and the move itself is playable (either sharp best or practical trap up to 135cp!)
-            oppNarrownessCp >= 190 && cplDrop <= 135 && myAfter >= -200 && stateAfter.moveHistory.size >= 4 ->
+            // 5. TRICKY (⚡): sets a razor-thin trap where opponent has only 1 safe reply (gap >= 210cp)
+            oppNarrownessCp >= 210 && cplDrop <= 130 && myAfter >= -190 && stateAfter.moveHistory.size >= 6 ->
                 MoveGrade.TRICKY
 
-            // 6. Great (!): found the only good move in a critical position
-            (isTopMove || cplDrop <= 18) && myPrevGapCp >= 180 -> MoveGrade.GREAT
+            // 6. Great (!): found the sole critical move in a non-trivial position
+            (isTopMove || cplDrop <= 16) && myPrevGapCp >= 200 && myBefore in -220..500 -> MoveGrade.GREAT
 
             // 7. Best (★)
             isTopMove || cplDrop <= 15 -> MoveGrade.BEST
 
-            // 8. Excellent (✓)
+            // 8. Excellent
             cplDrop <= 38 && winDrop <= 4.0 -> MoveGrade.EXCELLENT
 
-            // 9. Good (✓)
+            // 9. Good
             cplDrop <= 75 && winDrop <= 7.5 -> MoveGrade.GOOD
 
             // 10. Inaccuracy (?!)
@@ -161,14 +172,14 @@ class LiveMoveReviewer {
         } else null
 
         val whoPrefix = if (isMyMove) "" else "Opp "
-        val headline = "${grade.badgeSymbol} $whoPrefix${grade.title}!  $san"
+        val headline = "$whoPrefix${grade.title}!  $san"
         val detail = when (grade) {
-            MoveGrade.BRILLIANT -> "Brilliant sacrifice!"
-            MoveGrade.GREAT -> "Only winning move!"
+            MoveGrade.BRILLIANT -> "True sacrifice — engine-verified!!"
+            MoveGrade.GREAT -> "Only winning move in a sharp spot!"
             MoveGrade.TRICKY -> if (cplDrop <= 25) {
-                "Sharp trap — only 1 safe reply!"
+                "Sharp trap — opponent has only 1 safe reply!"
             } else {
-                "Tricky trap! Opponent must find exact reply"
+                "Tricky trap! Easy for opponent to blunder"
             }
             MoveGrade.BOOK -> "Standard opening theory"
             MoveGrade.BEST -> "Top engine move"
@@ -184,7 +195,7 @@ class LiveMoveReviewer {
             } else "Major blunder!"
         }
 
-        if (isMyMove) recordMyGrade(grade)
+        if (isMyMove && recordIntoSession) recordMyGrade(grade)
 
         return LiveMoveReview(
             grade = grade,
@@ -198,7 +209,11 @@ class LiveMoveReviewer {
         )
     }
 
-    private fun isLikelySacrifice(
+    /**
+     * Checks whether [uci] truly sacrifices material (at least ~200cp net hanging risk),
+     * NOT merely moving a defended piece to an attacked square for an equal trade!
+     */
+    private fun isGenuineMaterialSacrifice(
         before: BoardState,
         after: BoardState,
         uci: String,
@@ -208,15 +223,84 @@ class LiveMoveReviewer {
         val toC = uci[2] - 'a'
         val toR = '8' - uci[3]
         if (toR !in 0..7 || toC !in 0..7) return false
+        val enemy = ChessRules.opposite(moverSide)
+
+        // Check if our moved piece itself is truly sacrificed on (toR, toC)
         val movedPiece = after.grid[toR][toC].uppercaseChar()
         val movedVal = pieceValue(movedPiece)
-        if (movedVal < 300) return false // pawn moves aren't brilliant sacrifices here
+        val capturedVal = pieceValue(before.grid[toR][toC].uppercaseChar())
 
-        val capturedPiece = before.grid[toR][toC].uppercaseChar()
-        val capVal = pieceValue(capturedPiece)
-        val enemy = ChessRules.opposite(moverSide)
-        // Piece landed on a square attacked by enemy and is worth >= 200cp more than what it captured
-        return ChessRules.isSquareAttacked(after.grid, toR, toC, enemy) && (movedVal - capVal >= 200)
+        if (movedVal >= 300 && (movedVal - capturedVal >= 180)) {
+            val netLossIfTaken = worstImmediateLossOnSquare(after, toR, toC, moverSide, enemy)
+            // Must actually lose >= 200cp of material if opponent captures (e.g., undefended piece
+            // OR pawn/cheaper piece takes our N/B/R/Q — NOT an equal defended Bishop-for-Bishop trade!)
+            if (netLossIfTaken - capturedVal >= 180) {
+                return true
+            }
+        }
+
+        // Check if we intentionally left ANOTHER piece (>= Knight) hanging en prise that wasn't
+        // already hanging before (e.g., counter-attacking sacrifice ignoring a rook/knight threat!)
+        val prevHanging = maxHangingValue(before, moverSide, enemy)
+        val nowHanging = maxHangingValue(after, moverSide, enemy)
+        if (nowHanging >= 300 && nowHanging >= prevHanging + 180 && capturedVal < 200) {
+            return true
+        }
+
+        return false
+    }
+
+    /**
+     * Returns net material (cp) lost if [enemy] legally captures our piece at (tr, tc)
+     * with their cheapest legal capturer, accounting for whether we defend (tr, tc).
+     */
+    private fun worstImmediateLossOnSquare(
+        stateAfter: BoardState,
+        tr: Int,
+        tc: Int,
+        ourSide: Char,
+        enemySide: Char
+    ): Int {
+        val ourVal = pieceValue(stateAfter.grid[tr][tc].uppercaseChar())
+        if (ourVal < 300) return 0
+
+        // Find enemy's cheapest LEGAL capture on (tr, tc)
+        val enemyMoves = ChessRules.generateLegalMoves(stateAfter)
+        var cheapestAttackerVal = Int.MAX_VALUE
+        for (m in enemyMoves) {
+            if (m.toR == tr && m.toC == tc) {
+                val av = pieceValue(stateAfter.grid[m.fromR][m.fromC].uppercaseChar())
+                if (av in 100 until cheapestAttackerVal) {
+                    cheapestAttackerVal = av
+                }
+            }
+        }
+        if (cheapestAttackerVal == Int.MAX_VALUE) return 0
+
+        val weDefend = ChessRules.isSquareAttacked(stateAfter.grid, tr, tc, ourSide)
+        return if (!weDefend) {
+            ourVal // completely undefended piece -> full piece value lost if taken!
+        } else {
+            // Defended piece: only a true sacrifice if enemy captures with a strictly cheaper piece
+            // (e.g. pawn takes Knight/Bishop = 220cp loss, minor takes Rook = 180cp, Rook takes Queen = 400cp)
+            (ourVal - cheapestAttackerVal).coerceAtLeast(0)
+        }
+    }
+
+    private fun maxHangingValue(state: BoardState, ourSide: Char, enemySide: Char): Int {
+        val enemyState = if (state.sideToMove == enemySide) state else state.copy(sideToMove = enemySide)
+        var best = 0
+        for (r in 0 until 8) {
+            for (c in 0 until 8) {
+                val ch = enemyState.grid[r][c]
+                if (!ChessRules.isSidePiece(ch, ourSide)) continue
+                val pv = pieceValue(ch.uppercaseChar())
+                if (pv < 300) continue
+                val loss = worstImmediateLossOnSquare(enemyState, r, c, ourSide, enemySide)
+                if (loss > best) best = loss
+            }
+        }
+        return best
     }
 
     private fun pieceValue(upper: Char): Int = when (upper) {
@@ -224,6 +308,7 @@ class LiveMoveReviewer {
         'N', 'B' -> 320
         'R' -> 500
         'Q' -> 900
+        'K' -> 2000
         else -> 0
     }
 

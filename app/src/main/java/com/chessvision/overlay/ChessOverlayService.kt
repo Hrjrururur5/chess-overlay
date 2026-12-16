@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.Service
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -72,7 +73,9 @@ class ChessOverlayService : Service() {
         private const val KEY_BOX_BOTTOM = "box_bottom"
 
         private const val CHANNEL_ID = "chess_overlay_channel"
+        private const val REVIEW_CHANNEL_ID = "chess_review_channel"
         private const val NOTIF_ID = 1042
+        private const val REVIEW_NOTIF_ID = 1043
         private const val MIN_FRAME_INTERVAL_MS = 220L
         private const val AUTO_RELOCK_COOLDOWN_MS = 5000L
     }
@@ -134,7 +137,10 @@ class ChessOverlayService : Service() {
     // Live GameVault recording & blunder/review detection state
     private var activeGameId: String = UUID.randomUUID().toString()
     private var activeGameStartMs: Long = System.currentTimeMillis()
+    private var lastNotifiedGameId: String? = null
+    private var lastTrackedState: BoardState? = null
     private val gameEvalsWhiteCp = ArrayList<Int?>()
+    private val gameMoveGrades = ArrayList<String?>()
     private val gameMistakes = ArrayList<MistakeEntry>()
     private var lastMyTurnState: BoardState? = null
     private var lastMyTurnBestUci: String? = null
@@ -258,7 +264,10 @@ class ChessOverlayService : Service() {
         mediaProjection = projection
 
         projection.registerCallback(object : MediaProjection.Callback() {
-            override fun onStop() { stopSelf() }
+            override fun onStop() {
+                finalizeAndNotifyGameReview("Capture Ended")
+                stopSelf()
+            }
         }, Handler(Looper.getMainLooper()))
 
         captureThread = HandlerThread("ScreenCaptureThread").apply { start() }
@@ -722,7 +731,9 @@ class ChessOverlayService : Service() {
         liveReviewer.reset()
         activeGameId = UUID.randomUUID().toString()
         activeGameStartMs = System.currentTimeMillis()
+        lastTrackedState = null
         gameEvalsWhiteCp.clear()
+        gameMoveGrades.clear()
         gameMistakes.clear()
         lastMyTurnState = null
         lastMyTurnBestUci = null
@@ -734,6 +745,58 @@ class ChessOverlayService : Service() {
         lastEnemyWhiteCp = null
         lastEnemySecondWhiteCp = null
         hintRevealStage = 0
+    }
+
+    private fun recordGradeAtPly(moveIdx: Int, grade: MoveGrade) {
+        if (moveIdx < 0) return
+        while (gameMoveGrades.size <= moveIdx) {
+            gameMoveGrades.add(null)
+        }
+        gameMoveGrades[moveIdx] = grade.name
+    }
+
+    private fun finalizeAndNotifyGameReview(reason: String) {
+        val st = lastTrackedState ?: return
+        if (st.moveHistory.size < 4) return
+        saveActiveGameToVault(st, needsReview = true, endReason = reason)
+        if (lastNotifiedGameId == activeGameId) return
+        lastNotifiedGameId = activeGameId
+
+        try {
+            val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                manager.createNotificationChannel(
+                    NotificationChannel(
+                        REVIEW_CHANNEL_ID,
+                        "ChessVision Game Reviews",
+                        NotificationManager.IMPORTANCE_DEFAULT
+                    )
+                )
+            }
+            val openIntent = Intent(this, AnalysisActivity::class.java).apply {
+                putExtra(AnalysisActivity.EXTRA_GAME_ID, activeGameId)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            }
+            val pendingFlags = PendingIntent.FLAG_UPDATE_CURRENT or
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0
+            val pendingIntent = PendingIntent.getActivity(this, activeGameId.hashCode(), openIntent, pendingFlags)
+
+            val opening = OpeningBook.detectOpeningName(st.initialFen, st.moveHistory).ifBlank { "Chess Match" }
+            val accText = if (stockfish.governor.moveCount > 0) "~${stockfish.governor.runningAccuracy.toInt()}% acc" else "${st.moveHistory.size} plies"
+            val summary = liveReviewer.formatSummaryStrip()
+            val body = "$opening ($reason) • $accText" + if (summary.startsWith("Review:")) "" else " • $summary"
+
+            val notif = NotificationCompat.Builder(this, REVIEW_CHANNEL_ID)
+                .setSmallIcon(android.R.drawable.ic_menu_compass)
+                .setContentTitle("Game Review Ready — Tap to Review")
+                .setContentText(body)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+                .setAutoCancel(true)
+                .setContentIntent(pendingIntent)
+                .build()
+            manager.notify(REVIEW_NOTIF_ID, notif)
+        } catch (_: Exception) {
+        }
     }
 
     private fun updateHudGradeBadge(review: LiveMoveReview?) {
@@ -763,14 +826,22 @@ class ChessOverlayService : Service() {
         return String.format("%.1f", cp / 100.0)
     }
 
-    private fun saveActiveGameToVault(state: BoardState) {
-        if (state.moveHistory.size < 2) return
+    private fun saveActiveGameToVault(
+        state: BoardState,
+        needsReview: Boolean = (state.moveHistory.size >= 4),
+        endReason: String = "In Progress"
+    ) {
+        if (state.moveHistory.isEmpty()) return
+        lastTrackedState = state
         val opening = OpeningBook.detectOpeningName(state.initialFen, state.moveHistory)
-        // Ensure evals array aligns with movesUci.size + 1
         while (gameEvalsWhiteCp.size < state.moveHistory.size + 1) {
             gameEvalsWhiteCp.add(null)
         }
+        while (gameMoveGrades.size < state.moveHistory.size) {
+            gameMoveGrades.add(null)
+        }
         val evalSlice = gameEvalsWhiteCp.take(state.moveHistory.size + 1)
+        val gradeSlice = gameMoveGrades.take(state.moveHistory.size)
         val avgAcc = if (stockfish.governor.moveCount > 0) stockfish.governor.runningAccuracy.toInt() else 0
         val avgCpl = if (stockfish.governor.moveCount > 0) stockfish.governor.averageCpl.toInt() else 0
 
@@ -785,7 +856,10 @@ class ChessOverlayService : Service() {
             openingName = opening.ifBlank { "Custom Match" },
             avgAccuracy = avgAcc,
             avgCpl = avgCpl,
-            mistakes = gameMistakes.toList()
+            mistakes = gameMistakes.toList(),
+            moveGrades = gradeSlice,
+            needsReview = needsReview,
+            endReason = endReason
         )
         GameVault.upsertGame(this, game)
     }
@@ -927,6 +1001,7 @@ class ChessOverlayService : Service() {
             detector.resetTracking()
             startAutoLoop()
         } else {
+            finalizeAndNotifyGameReview("Stopped")
             btnStart.text = "Start"
             btnStart.setTextColor(Color.parseColor("#10B981"))
             scanJob?.cancel()
@@ -1137,6 +1212,8 @@ class ChessOverlayService : Service() {
                         idleBoardFingerprint = fp
                         val curState = detector.currentBoardState()
                         if (pos.isNewGame) {
+                            // If a real game was just played before resetting to a new board, finalize & notify review!
+                            finalizeAndNotifyGameReview("Finished")
                             resetActiveGameRecording()
                             withContext(Dispatchers.Main) {
                                 tvHudLiveAcc?.text = stockfish.governor.formatHudSummary()
@@ -1145,6 +1222,14 @@ class ChessOverlayService : Service() {
                                 updateHudGradeBadge(null)
                                 arrowOverlay.alertBannerText = null
                                 arrowOverlay.pvInfoText = null
+                            }
+                        }
+                        if (curState != null) {
+                            lastTrackedState = curState
+                            // Auto-detect checkmate or stalemate -> immediately save & pop Game Review!
+                            if (curState.moveHistory.size >= 4 && ChessRules.generateLegalMoves(curState).isEmpty()) {
+                                val reason = if (ChessRules.isKingInCheck(curState.grid, curState.sideToMove)) "Checkmate" else "Stalemate"
+                                finalizeAndNotifyGameReview(reason)
                             }
                         }
 
@@ -1202,6 +1287,7 @@ class ChessOverlayService : Service() {
                                             afterSecondWhiteCp = nowSecondWhiteCp,
                                             isBookPosition = lastMyTurnWasBook
                                         )
+                                        recordGradeAtPly(curState.moveHistory.size - 1, myReview.grade)
                                         if (prevBest != null && prevWCp != null && playedUci != prevBest && myReview.cplDrop >= 135) {
                                             gameMistakes.add(
                                                 MistakeEntry(
@@ -1309,6 +1395,7 @@ class ChessOverlayService : Service() {
                                         afterSecondWhiteCp = nowSecWhiteCp,
                                         isBookPosition = false
                                     )
+                                    recordGradeAtPly(curState.moveHistory.size - 1, oppReview.grade)
                                 }
 
                                 lastMyTurnState = curState
@@ -1480,7 +1567,13 @@ class ChessOverlayService : Service() {
         }
     }
 
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        finalizeAndNotifyGameReview("App Closed")
+        super.onTaskRemoved(rootIntent)
+    }
+
     override fun onDestroy() {
+        finalizeAndNotifyGameReview("Exited")
         captureActive = false
         scanJob?.cancel()
         serviceScope.cancel()

@@ -60,14 +60,18 @@ class ArrowOverlayView(context: Context) : View(context) {
 
     private var reviewPopScale: Float = 1f
     private var reviewAnimator: ValueAnimator? = null
+    private var specialFxProgress: Float = 1f
+    private var specialFxAnimator: ValueAnimator? = null
 
     var liveReview: LiveMoveReview? = null
         set(value) {
             val changed = field != value
             field = value
             if (changed && value != null) {
-                animateReviewBadgeIn()
+                animateReviewBadgeIn(value.grade)
             } else {
+                specialFxAnimator?.cancel()
+                specialFxProgress = 1f
                 invalidate()
             }
         }
@@ -186,17 +190,33 @@ class ArrowOverlayView(context: Context) : View(context) {
         }
     }
 
-    private fun animateReviewBadgeIn() {
+    private fun animateReviewBadgeIn(grade: MoveGrade) {
         reviewAnimator?.cancel()
-        reviewPopScale = 0.15f
-        reviewAnimator = ValueAnimator.ofFloat(0.15f, 1f).apply {
-            duration = 320L
-            interpolator = OvershootInterpolator(2.1f)
+        reviewPopScale = 0.12f
+        reviewAnimator = ValueAnimator.ofFloat(0.12f, 1f).apply {
+            duration = if (grade == MoveGrade.BRILLIANT || grade == MoveGrade.GREAT) 420L else 300L
+            interpolator = OvershootInterpolator(if (grade == MoveGrade.BRILLIANT) 2.5f else 2.0f)
             addUpdateListener {
                 reviewPopScale = it.animatedValue as Float
                 invalidate()
             }
             start()
+        }
+
+        specialFxAnimator?.cancel()
+        if (grade == MoveGrade.BRILLIANT || grade == MoveGrade.GREAT || grade == MoveGrade.TRICKY) {
+            specialFxProgress = 0.01f
+            specialFxAnimator = ValueAnimator.ofFloat(0.01f, 1f).apply {
+                duration = if (grade == MoveGrade.BRILLIANT) 950L else 780L
+                interpolator = DecelerateInterpolator()
+                addUpdateListener {
+                    specialFxProgress = it.animatedValue as Float
+                    invalidate()
+                }
+                start()
+            }
+        } else {
+            specialFxProgress = 1f
         }
     }
 
@@ -530,38 +550,29 @@ class ArrowOverlayView(context: Context) : View(context) {
     }
 
     private fun drawOnBoardReviewBadge(canvas: Canvas, sqRect: RectF, rev: LiveMoveReview) {
-        val baseRadius = (sqRect.width() * 0.24f).coerceIn(18f, 34f)
+        // Play animated shockwave + sparkle celebration on Brilliant, Great, or Tricky!
+        if (specialFxProgress in 0.005f..0.995f) {
+            MoveGradeIconRenderer.drawSpecialEffect(canvas, sqRect, rev.grade, specialFxProgress)
+        }
+
+        val baseRadius = (sqRect.width() * 0.25f).coerceIn(19f, 35f)
         val r = baseRadius * reviewPopScale.coerceAtLeast(0.1f)
-        val cx = (sqRect.right - baseRadius * 0.30f).coerceAtMost(width - baseRadius - 6f)
-        val cy = (sqRect.top + baseRadius * 0.30f).coerceAtLeast(baseRadius + 6f)
+        val cx = (sqRect.right - baseRadius * 0.28f).coerceAtMost(width - baseRadius - 6f)
+        val cy = (sqRect.top + baseRadius * 0.28f).coerceAtLeast(baseRadius + 6f)
 
-        val gradeColor = Color.parseColor(rev.grade.colorHex)
-        reviewCirclePaint.color = gradeColor
-
-        // Subtle outer dark halo + solid grade circle + crisp white border
-        canvas.drawCircle(cx, cy, r + 4.5f, reviewHaloPaint)
-        canvas.drawCircle(cx, cy, r, reviewCirclePaint)
-        canvas.drawCircle(cx, cy, r, reviewRingPaint)
-
-        // Symbol inside circle (!!, !, ⚡, ★, ✓, ?!, ?, ??, ✗, B)
-        val sym = rev.grade.badgeSymbol
-        reviewSymbolPaint.textSize = if (sym.length >= 2) r * 1.05f else r * 1.25f
-        val fm = reviewSymbolPaint.fontMetrics
-        val baseline = cy - (fm.ascent + fm.descent) / 2f
-        canvas.drawText(sym, cx, baseline, reviewSymbolPaint)
+        MoveGradeIconRenderer.drawBadge(canvas, cx, cy, r, rev.grade)
     }
 
     private fun drawLiveReviewCard(canvas: Canvas, rev: LiveMoveReview) {
         val gradeColor = Color.parseColor(rev.grade.colorHex)
         reviewCardStrokePaint.color = gradeColor
-        reviewCirclePaint.color = gradeColor
 
         val maxW = boardRect.width().coerceAtLeast(280f)
         val titleClipped = clipText(rev.headline, reviewTitlePaint, maxW - 96f)
         val detailClipped = clipText(rev.detail, reviewDetailPaint, maxW - 96f)
 
         val contentW = max(reviewTitlePaint.measureText(titleClipped), reviewDetailPaint.measureText(detailClipped))
-        val cardW = (contentW + 96f).coerceIn(260f, maxW)
+        val cardW = (contentW + 96f).coerceIn(265f, maxW)
         val cardH = 82f
         val topY = (boardRect.bottom + 12f).coerceAtMost(height - cardH - 18f)
         val cardRect = RectF(boardRect.left, topY, boardRect.left + cardW, topY + cardH)
@@ -569,16 +580,11 @@ class ArrowOverlayView(context: Context) : View(context) {
         canvas.drawRoundRect(cardRect, 22f, 22f, reviewCardBgPaint)
         canvas.drawRoundRect(cardRect, 22f, 22f, reviewCardStrokePaint)
 
-        // Left circular grade emblem
-        val badgeR = 23f
+        // Left real vector grade icon emblem
+        val badgeR = 23f * reviewPopScale.coerceIn(0.6f, 1.15f)
         val badgeCx = cardRect.left + 36f
         val badgeCy = cardRect.centerY()
-        canvas.drawCircle(badgeCx, badgeCy, badgeR, reviewCirclePaint)
-        canvas.drawCircle(badgeCx, badgeCy, badgeR, reviewRingPaint)
-        val sym = rev.grade.badgeSymbol
-        reviewSymbolPaint.textSize = if (sym.length >= 2) 24f else 28f
-        val sfm = reviewSymbolPaint.fontMetrics
-        canvas.drawText(sym, badgeCx, badgeCy - (sfm.ascent + sfm.descent) / 2f, reviewSymbolPaint)
+        MoveGradeIconRenderer.drawBadge(canvas, badgeCx, badgeCy, badgeR, rev.grade)
 
         // Title + detail text
         val textX = cardRect.left + 74f

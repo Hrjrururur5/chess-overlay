@@ -43,6 +43,9 @@ class ChessBoardView @JvmOverloads constructor(
     var hintOriginSquare: Pair<Int, Int>? = null
         set(value) { field = value; invalidate() }
 
+    var moveGradeBadge: Pair<String, MoveGrade>? = null
+        set(value) { field = value; invalidate() }
+
     var interactive: Boolean = true
     var onUserMove: ((LegalMove) -> Unit)? = null
 
@@ -239,6 +242,20 @@ class ChessBoardView @JvmOverloads constructor(
                 val x2 = (if (whiteOnBottom) t.second else 7 - t.second) * sq + sq / 2f
                 val y2 = (if (whiteOnBottom) t.first else 7 - t.first) * sq + sq / 2f
                 drawArrow(canvas, x1, y1, x2, y2, sq * 0.25f)
+            }
+        }
+
+        // Vector Chess.com-style move classification badge on destination square
+        val badge = moveGradeBadge
+        if (badge != null) {
+            val sqCoord = parseSq(badge.first)
+            if (sqCoord != null) {
+                val visR = if (whiteOnBottom) sqCoord.first else 7 - sqCoord.first
+                val visC = if (whiteOnBottom) sqCoord.second else 7 - sqCoord.second
+                val r = (sq * 0.24f).coerceIn(15f, 30f)
+                val cx = (visC + 1) * sq - r * 0.42f
+                val cy = visR * sq + r * 0.42f
+                MoveGradeIconRenderer.drawBadge(canvas, cx, cy, r, badge.second)
             }
         }
     }
