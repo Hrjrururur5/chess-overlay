@@ -391,7 +391,6 @@ class StockfishEngine(private val context: Context) {
             reader = BufferedReader(InputStreamReader(proc.inputStream))
             sendCommand("uci")
             if (!waitForToken("uciok", 3000)) { stopInternal(); return false }
-            ensureNnueOptions()
             sendCommand("setoption name Threads value 2")
             sendCommand("setoption name Hash value 64")
             sendCommand("setoption name Skill Level value 20")
@@ -427,38 +426,4 @@ class StockfishEngine(private val context: Context) {
         runCatching { process?.destroy() }
         process = null; writer = null; reader = null
     }
-
-    private fun ensureNnueOptions() {
-        try {
-            val nnueDir = java.io.File(context.filesDir, "nnue").apply { mkdirs() }
-            val assetList = context.assets.list("nnue") ?: emptyArray()
-            for (f in assetList) {
-                if (f.endsWith(".nnue")) {
-                    val out = java.io.File(nnueDir, f)
-                    if (!out.exists() || out.length() < 100_000L) {
-                        context.assets.open("nnue/$f").use { inp ->
-                            out.outputStream().use { inp.copyTo(it) }
-                        }
-                    }
-                    sendCommand("setoption name EvalFileSmall value ${out.absolutePath}")
-                }
-            }
-            if ("big_net_name.txt" in assetList) {
-                val bigName = context.assets.open("nnue/big_net_name.txt").bufferedReader().readText().trim()
-                if (bigName.endsWith(".nnue")) {
-                    val bigFile = java.io.File(nnueDir, bigName)
-                    if (!bigFile.exists() || bigFile.length() < 1_000_000L) {
-                        val url = java.net.URL("https://tests.stockfishchess.org/api/nn/$bigName")
-                        val tmp = java.io.File(nnueDir, "$bigName.tmp")
-                        url.openStream().use { inp -> tmp.outputStream().use { inp.copyTo(it) } }
-                        tmp.renameTo(bigFile)
-                    }
-                    if (bigFile.exists() && bigFile.length() > 1_000_000L) {
-                        sendCommand("setoption name EvalFile value ${bigFile.absolutePath}")
-                    }
-                }
-            }
-        } catch (_: Exception) {}
-    }
-
 }
