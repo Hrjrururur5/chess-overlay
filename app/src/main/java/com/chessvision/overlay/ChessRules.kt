@@ -651,6 +651,180 @@ object ChessRules {
         return false
     }
 
+    fun parseFen(fen: String): BoardState? {
+        val parts = fen.trim().split(Regex("\\s+"))
+        if (parts.isEmpty()) return null
+        val rows = parts[0].split("/")
+        if (rows.size != 8) return null
+
+        val grid = Array(8) { CharArray(8) { '1' } }
+        for (r in 0 until 8) {
+            var c = 0
+            for (ch in rows[r]) {
+                if (ch in '1'..'8') {
+                    c += (ch - '0')
+                } else if (ch in "KQRBNPkqrbnp") {
+                    if (c >= 8) return null
+                    grid[r][c++] = ch
+                } else {
+                    return null
+                }
+            }
+            if (c != 8) return null
+        }
+
+        val side = if (parts.getOrNull(1) == "b") 'b' else 'w'
+        val castling = parts.getOrNull(2)?.ifEmpty { "-" } ?: "-"
+        val ep = parts.getOrNull(3)?.ifEmpty { "-" } ?: "-"
+        val half = parts.getOrNull(4)?.toIntOrNull() ?: 0
+        val full = parts.getOrNull(5)?.toIntOrNull() ?: 1
+
+        return BoardState(
+            grid = grid,
+            sideToMove = side,
+            castling = castling,
+            enPassant = ep,
+            halfMoveClock = half,
+            fullMoveNumber = full,
+            initialFen = fen.trim(),
+            moveHistory = emptyList()
+        )
+    }
+
+    fun findLegalMove(state: BoardState, uci: String): LegalMove? {
+        if (uci.length < 4) return null
+        val clean = uci.lowercase()
+        return generateLegalMoves(state).firstOrNull { it.uci == clean }
+    }
+
+    fun uciToSan(state: BoardState, uci: String): String {
+        val legal = generateLegalMoves(state)
+        val move = legal.firstOrNull { it.uci == uci.lowercase() } ?: return uci
+        return moveToSan(state, move, legal)
+    }
+
+    fun moveToSan(state: BoardState, move: LegalMove, allLegal: List<LegalMove> = generateLegalMoves(state)): String {
+        val next = applyMove(state, move)
+        val oppSide = next.sideToMove
+        val inCheck = isKingInCheck(next.grid, oppSide)
+        val suffix = when {
+            inCheck && generateLegalMoves(next).isEmpty() -> "#"
+            inCheck -> "+"
+            else -> ""
+        }
+
+        if (move.isCastle) {
+            return (if (move.toC == 6) "O-O" else "O-O-O") + suffix
+        }
+
+        val piece = state.grid[move.fromR][move.fromC]
+        val upper = piece.uppercaseChar()
+        val isCapture = state.grid[move.toR][move.toC] != '1' || move.isEnPassant
+        val destFile = ('a'.code + move.toC).toChar()
+        val destRank = ('8'.code - move.toR).toChar()
+        val fromFile = ('a'.code + move.fromC).toChar()
+        val fromRank = ('8'.code - move.fromR).toChar()
+
+        val sb = StringBuilder(8)
+        if (upper == 'P') {
+            if (isCapture) sb.append(fromFile).append('x')
+            sb.append(destFile).append(destRank)
+            if (move.promo != null) sb.append('=').append(move.promo.uppercaseChar())
+        } else {
+            sb.append(upper)
+            val ambiguous = allLegal.filter {
+                it != move &&
+                    it.toR == move.toR && it.toC == move.toC &&
+                    state.grid[it.fromR][it.fromC] == piece
+            }
+            if (ambiguous.isNotEmpty()) {
+                val sameFile = ambiguous.any { it.fromC == move.fromC }
+                val sameRank = ambiguous.any { it.fromR == move.fromR }
+                when {
+                    !sameFile -> sb.append(fromFile)
+                    !sameRank -> sb.append(fromRank)
+                    else -> sb.append(fromFile).append(fromRank)
+                }
+            }
+            if (isCapture) sb.append('x')
+            sb.append(destFile).append(destRank)
+        }
+        sb.append(suffix)
+        return sb.toString()
+    }
+
+    fun pvToSanLine(state: BoardState, pvMoves: List<String>, maxPlies: Int = 5): String {
+        if (pvMoves.isEmpty()) return ""
+        val sb = StringBuilder()
+        var cur = state
+        val limit = minOf(maxPlies, pvMoves.size)
+        for (i in 0 until limit) {
+            val uci = pvMoves[i]
+            val legal = generateLegalMoves(cur)
+            val m = legal.firstOrNull { it.uci == uci.lowercase() } ?: break
+            if (i > 0) sb.append(' ')
+            sb.append(moveToSan(cur, m, legal))
+            cur = applyMove(cur, m)
+        }
+        return sb.toString()
+    }
+
+    fun replayMoves(initialFen: String, movesUci: List<String>): Pair<List<BoardState>, List<String>> {
+        val start = parseFen(initialFen) ?: parseFen(START_FEN)!!
+        val states = ArrayList<BoardState>(movesUci.size + 1)
+        val sans = ArrayList<String>(movesUci.size)
+        states.add(start)
+        var cur = start
+        for (uci in movesUci) {
+            val legal = generateLegalMoves(cur)
+            val m = legal.firstOrNull { it.uci == uci.lowercase() } ?: break
+            sans.add(moveToSan(cur, m, legal))
+            cur = applyMove(cur, m)
+            states.add(cur)
+        }
+        return Pair(states, sans)
+    }
+
+    fun buildPgn(
+        initialFen: String,
+        movesUci: List<String>,
+        whiteName: String = "White",
+        blackName: String = "Black",
+        opening: String = "",
+        dateStr: String = "????.??.??"
+    ): String {
+        val (states, sans) = replayMoves(initialFen, movesUci)
+        val sb = StringBuilder()
+        sb.appendLine("[Event \"ChessVision Match\"]")
+        sb.appendLine("[Site \"ChessVision Overlay\"]")
+        sb.appendLine("[Date \"$dateStr\"]")
+        sb.appendLine("[White \"$whiteName\"]")
+        sb.appendLine("[Black \"$blackName\"]")
+        if (opening.isNotBlank()) sb.appendLine("[Opening \"$opening\"]")
+        if (initialFen.trim() != START_FEN) {
+            sb.appendLine("[SetUp \"1\"]")
+            sb.appendLine("[FEN \"$initialFen\"]")
+        }
+        sb.appendLine("[Result \"*\"]")
+        sb.appendLine()
+
+        for (i in sans.indices) {
+            val stBefore = states[i]
+            if (stBefore.sideToMove == 'w') {
+                if (i > 0) sb.append(' ')
+                sb.append(stBefore.fullMoveNumber).append(". ").append(sans[i])
+            } else {
+                if (i == 0) {
+                    sb.append(stBefore.fullMoveNumber).append("... ").append(sans[i])
+                } else {
+                    sb.append(' ').append(sans[i])
+                }
+            }
+        }
+        sb.append(" *")
+        return sb.toString()
+    }
+
     private val KNIGHT_DIRS = arrayOf(
         intArrayOf(-2, -1), intArrayOf(-2, 1), intArrayOf(-1, -2), intArrayOf(-1, 2),
         intArrayOf(1, -2), intArrayOf(1, 2), intArrayOf(2, -1), intArrayOf(2, 1)

@@ -15,8 +15,12 @@ import kotlin.math.exp
 enum class PlayerPersona(val label: String, val shortTag: String) {
     MAX("Stockfish Max", "MAX"),
     MAGNUS("Magnus", "MAG"),
+    FISCHER("Fischer", "FIS"),
+    KASPAROV("Kasparov", "KAS"),
+    KARPOV("Karpov", "KAR"),
     TAL("Mikhail Tal", "TAL"),
     HIKARU("Hikaru", "HIK"),
+    GAMBIT("Gambit", "GAM"),
     HUMAN("Humanized", "HUM")
 }
 
@@ -24,7 +28,8 @@ data class CandidateMove(
     val uci: String,
     val evalCp: Int?,
     val mateIn: Int?,
-    val depth: Int
+    val depth: Int,
+    val pvMoves: List<String> = listOf(uci)
 ) {
     fun scoreCp(): Int = when {
         mateIn != null -> if (mateIn > 0) 10000 - mateIn * 10 else -10000 - mateIn * 10
@@ -41,8 +46,21 @@ data class EngineResult(
     val mateIn: Int?,
     val depth: Int,
     val cpl: Int = 0,
-    val qualityTag: String = ""
+    val qualityTag: String = "",
+    val pvMoves: List<String> = listOf(bestMove),
+    val topEngineMove: String = bestMove,
+    val topEngineCp: Int? = evalCp,
+    val isBookMove: Boolean = false
 ) {
+    fun scoreWhiteCp(sideToMove: Char): Int {
+        val raw = when {
+            mateIn != null -> if (mateIn > 0) 10000 - mateIn * 10 else -10000 - mateIn * 10
+            evalCp != null -> evalCp
+            else -> 0
+        }
+        return if (sideToMove == 'w') raw else -raw
+    }
+
     fun formatEval(): String = when {
         mateIn != null -> if (mateIn > 0) "M$mateIn" else "-M${-mateIn}"
         evalCp != null -> {
@@ -74,6 +92,7 @@ class StockfishEngine(private val context: Context) {
     @Volatile var persona: PlayerPersona = PlayerPersona.MAGNUS
     @Volatile var humanElo: Int = 1550
     @Volatile var targetAccuracy: Int = 86
+    @Volatile var useOpeningBook: Boolean = true
     @Volatile private var pendingNewGame: Boolean = false
 
     val governor = AccuracyGovernor()
@@ -93,25 +112,92 @@ class StockfishEngine(private val context: Context) {
         }
     }
 
+    /**
+     * Full humanized/max analysis with optional live streaming PV progress callback
+     * (emits early arrows once depth >= 8 so the HUD feels instant!).
+     */
     suspend fun analyze(
         positionCmd: String,
         fen: String,
-        moveTimeMs: Long = 800L
+        moveTimeMs: Long = 800L,
+        boardState: BoardState? = null,
+        onProgress: ((EngineResult) -> Unit)? = null
     ): EngineResult? = withContext(Dispatchers.IO) {
+        // Optional instant human opening book (varied real human repertoire for moves 1-8)
+        if (useOpeningBook && boardState != null && persona != PlayerPersona.MAX && targetAccuracy < 100) {
+            val bookMove = OpeningBook.pickBookMove(boardState, persona)
+            if (bookMove != null) {
+                return@withContext EngineResult(
+                    bestMove = bookMove,
+                    secondMove = null,
+                    ponder = null,
+                    evalCp = 15,
+                    mateIn = null,
+                    depth = 0,
+                    cpl = 0,
+                    qualityTag = "Book",
+                    pvMoves = listOf(bookMove),
+                    topEngineMove = bookMove,
+                    topEngineCp = 15,
+                    isBookMove = true
+                )
+            }
+        }
+
         mutex.withLock {
             if (process?.isAlive != true && !startUnlocked()) return@withLock null
-            val firstTry = runSearchUnlocked(positionCmd, fen, moveTimeMs)
+            val firstTry = runSearchUnlocked(
+                positionCmd = positionCmd,
+                fen = fen,
+                moveTimeMs = moveTimeMs,
+                forceObjective = false,
+                onProgress = onProgress
+            )
             if (firstTry != null) return@withLock firstTry
 
             stopInternal()
             if (!startUnlocked()) return@withLock null
-            runSearchUnlocked(positionCmd, fen, moveTimeMs)
+            runSearchUnlocked(
+                positionCmd = positionCmd,
+                fen = fen,
+                moveTimeMs = moveTimeMs,
+                forceObjective = false,
+                onProgress = onProgress
+            )
         }
     }
 
-    private fun syncDynamicOptionsUnlocked(): DynamicHumanParams {
-        val params = governor.computeParams(persona, targetAccuracy, humanElo)
+    /**
+     * Fast objective analysis used for:
+     * - Enemy turn Threat Vision (finds opponent's strongest threat / reply)
+     * - In-App Analysis Board & Mistake Trainer evaluation
+     */
+    suspend fun analyzeObjective(
+        positionCmd: String,
+        fen: String,
+        moveTimeMs: Long = 220L,
+        onProgress: ((EngineResult) -> Unit)? = null
+    ): EngineResult? = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            if (process?.isAlive != true && !startUnlocked()) return@withLock null
+            runSearchUnlocked(
+                positionCmd = positionCmd,
+                fen = fen,
+                moveTimeMs = moveTimeMs,
+                forceObjective = true,
+                onProgress = onProgress
+            )
+        }
+    }
+
+    private fun syncDynamicOptionsUnlocked(forceObjective: Boolean): DynamicHumanParams {
+        val params = if (forceObjective) {
+            DynamicHumanParams("Off", 100, 0, 0, 0, 0)
+        } else {
+            governor.computeParams(persona, targetAccuracy, humanElo)
+        }
         val desiredMultiPv = when {
+            forceObjective -> 2
             params.styleName == "Off" || params.accuracy >= 100 -> 4
             params.accuracy <= 78 -> 16
             params.accuracy <= 88 -> 12
@@ -140,25 +226,28 @@ class StockfishEngine(private val context: Context) {
     private fun runSearchUnlocked(
         positionCmd: String,
         fen: String,
-        moveTimeMs: Long
+        moveTimeMs: Long,
+        forceObjective: Boolean,
+        onProgress: ((EngineResult) -> Unit)?
     ): EngineResult? {
         return try {
             sendCommand("stop")
-            if (pendingNewGame) {
+            if (pendingNewGame && !forceObjective) {
                 sendCommand("ucinewgame")
                 pendingNewGame = false
             }
-            val params = syncDynamicOptionsUnlocked()
+            val params = syncDynamicOptionsUnlocked(forceObjective)
             sendCommand("isready")
             if (!waitForToken("readyok", 1500)) return null
 
-            // Prefer full game history (enables real ply, en passant, castling & 3-fold repetition)
             sendCommand(if (positionCmd.startsWith("position ")) positionCmd else "position fen $fen")
             sendCommand("go movetime $moveTimeMs")
 
             val pvMap = LinkedHashMap<Int, CandidateMove>()
             val r = reader ?: return null
             val deadline = System.currentTimeMillis() + moveTimeMs + 3500L
+            var lastStreamDepth = 7
+            var lastStreamTimeMs = 0L
 
             while (System.currentTimeMillis() < deadline) {
                 val line = r.readLine() ?: break
@@ -185,9 +274,39 @@ class StockfishEngine(private val context: Context) {
                     }
 
                     val pvIdx = tokens.indexOf("pv")
-                    val move = if (pvIdx != -1 && pvIdx + 1 < tokens.size) tokens[pvIdx + 1] else null
-                    if (move != null && move.length >= 4) {
-                        pvMap[mpv] = CandidateMove(move, cp, mate, depth)
+                    if (pvIdx != -1 && pvIdx + 1 < tokens.size) {
+                        val pvMoves = tokens.subList(pvIdx + 1, minOf(tokens.size, pvIdx + 9))
+                            .filter { it.length >= 4 && it[0] in 'a'..'h' }
+                        val move = pvMoves.firstOrNull()
+                        if (move != null) {
+                            pvMap[mpv] = CandidateMove(move, cp, mate, depth, pvMoves)
+                            // Emit live streaming preview only for Max/Objective mode so humanized pick
+                            // doesn't flash a #1 engine move before choosing a human alternative
+                            if (onProgress != null &&
+                                (forceObjective || params.styleName == "Off" || params.accuracy >= 98) &&
+                                mpv == 1 && depth > lastStreamDepth
+                            ) {
+                                val now = System.currentTimeMillis()
+                                if (now - lastStreamTimeMs >= 110L) {
+                                    lastStreamDepth = depth
+                                    lastStreamTimeMs = now
+                                    val altUci = pvMap[2]?.uci?.takeIf { it != move }
+                                    onProgress(
+                                        EngineResult(
+                                            bestMove = move,
+                                            secondMove = altUci,
+                                            ponder = pvMoves.getOrNull(1),
+                                            evalCp = cp,
+                                            mateIn = mate,
+                                            depth = depth,
+                                            pvMoves = pvMoves,
+                                            topEngineMove = move,
+                                            topEngineCp = cp
+                                        )
+                                    )
+                                }
+                            }
+                        }
                     }
                 } else if (line.startsWith("bestmove ")) {
                     val parts = line.split(" ")
@@ -205,7 +324,7 @@ class StockfishEngine(private val context: Context) {
                     val alt = candidates.firstOrNull { it.uci != chosen.uci }?.uci
 
                     val cpl = (topCand.scoreCp() - chosen.scoreCp()).coerceAtLeast(0)
-                    val qualityTag = if (params.styleName != "Off" && params.accuracy < 100) {
+                    val qualityTag = if (!forceObjective && params.styleName != "Off" && params.accuracy < 100) {
                         governor.recordSuggestion(topCand.scoreCp(), chosen.scoreCp())
                         governor.lastMoveQualityTag
                     } else {
@@ -215,12 +334,15 @@ class StockfishEngine(private val context: Context) {
                     return EngineResult(
                         bestMove = chosen.uci,
                         secondMove = alt,
-                        ponder = ponder,
+                        ponder = ponder ?: chosen.pvMoves.getOrNull(1),
                         evalCp = chosen.evalCp,
                         mateIn = chosen.mateIn,
                         depth = chosen.depth,
                         cpl = cpl,
-                        qualityTag = qualityTag
+                        qualityTag = qualityTag,
+                        pvMoves = chosen.pvMoves,
+                        topEngineMove = topCand.uci,
+                        topEngineCp = topCand.evalCp
                     )
                 }
             }
@@ -247,7 +369,7 @@ class StockfishEngine(private val context: Context) {
             sendCommand("setoption name Skill Level value 20")
             lastAppliedParams = null
             lastAppliedMultiPv = -1
-            syncDynamicOptionsUnlocked()
+            syncDynamicOptionsUnlocked(false)
             sendCommand("isready")
             if (!waitForToken("readyok", 3000)) { stopInternal(); return false }
             true

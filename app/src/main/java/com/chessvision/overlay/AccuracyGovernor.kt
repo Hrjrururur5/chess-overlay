@@ -33,8 +33,6 @@ class AccuracyGovernor {
         }
 
         fun eloToSuggestedAccuracy(elo: Int): Int {
-            // Realistic human review accuracy curve by Elo:
-            // 1350 -> 75%, 1550 -> 79%, 1800 -> 83%, 2100 -> 87%, 2500 -> 91%, 2850 -> 94%
             val mapped = 75.0 + ((elo - 1350) / 1500.0) * 19.0
             return mapped.toInt().coerceIn(68, 95)
         }
@@ -42,8 +40,12 @@ class AccuracyGovernor {
         fun defaultAccuracyForPersona(persona: PlayerPersona, humanElo: Int): Int = when (persona) {
             PlayerPersona.MAX -> 100
             PlayerPersona.MAGNUS -> 90
+            PlayerPersona.FISCHER -> 91
+            PlayerPersona.KASPAROV -> 89
+            PlayerPersona.KARPOV -> 90
             PlayerPersona.TAL -> 86
             PlayerPersona.HIKARU -> 87
+            PlayerPersona.GAMBIT -> 83
             PlayerPersona.HUMAN -> eloToSuggestedAccuracy(humanElo)
         }
     }
@@ -103,9 +105,8 @@ class AccuracyGovernor {
         }
 
         val target = targetAccuracy.coerceIn(62, 99)
-        val gap = 100 - target // e.g., target=84 -> gap=16
+        val gap = 100 - target
 
-        // Base parameters calibrated to target accuracy
         var effAcc = target
         var baseImp = (gap * 2.7).toInt().coerceIn(8, 82)
         var baseMargin = (35 + gap * 10).coerceIn(40, 310)
@@ -115,25 +116,26 @@ class AccuracyGovernor {
             PlayerPersona.MAGNUS -> "Magnus" to 24
             PlayerPersona.TAL -> "Tal" to 32
             PlayerPersona.HIKARU -> "Hikaru" to 20
+            PlayerPersona.FISCHER -> "Fischer" to 26
+            PlayerPersona.KASPAROV -> "Kasparov" to 30
+            PlayerPersona.KARPOV -> "Karpov" to 16
+            PlayerPersona.GAMBIT -> "Gambit" to 38
             PlayerPersona.HUMAN -> "Human" to 12
             PlayerPersona.MAX -> "Off" to 0
         }
 
-        // Closed-loop feedback once we have >= 2 moves in the current game
         if (moveAccuracies.size >= 2) {
             val current = runningAccuracy
-            val error = current - target.toDouble() // positive = playing TOO accurately!
+            val error = current - target.toDouble()
             val weight = min(1.0, moveAccuracies.size / 5.0)
 
             if (error > 1.5) {
-                // Accuracy is drifting too high -> gently loosen for realistic human play
                 val accShift = (error * 1.45 * weight).toInt().coerceIn(1, 16)
                 effAcc = (effAcc - accShift).coerceIn(58, 97)
                 baseImp = (baseImp + (error * 3.8 * weight).toInt()).coerceIn(10, 92)
                 baseMargin = (baseMargin + (error * 11.0 * weight).toInt()).coerceIn(55, 330)
                 baseRand = (baseRand + (error * 2.2 * weight).toInt()).coerceIn(22, 85)
             } else if (error < -1.5) {
-                // Already had enough inaccuracies/mistakes -> tighten back to solid human chess
                 val accShift = (-error * 1.35 * weight).toInt().coerceIn(1, 12)
                 effAcc = (effAcc + accShift).coerceIn(65, 97)
                 baseImp = (baseImp - (-error * 3.5 * weight).toInt()).coerceIn(4, 80)
@@ -141,7 +143,6 @@ class AccuracyGovernor {
             }
         }
 
-        // Subtle Elo-linked cap for Human persona
         if (persona == PlayerPersona.HUMAN && humanElo < 1500) {
             baseMargin = (baseMargin + 25).coerceAtMost(330)
         }

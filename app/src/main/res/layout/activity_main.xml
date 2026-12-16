@@ -10,24 +10,24 @@
         android:layout_height="wrap_content"
         android:gravity="center_horizontal"
         android:orientation="vertical"
-        android:paddingHorizontal="20dp"
-        android:paddingTop="24dp"
+        android:paddingHorizontal="18dp"
+        android:paddingTop="22dp"
         android:paddingBottom="32dp">
 
         <ImageView
-            android:layout_width="72dp"
-            android:layout_height="72dp"
+            android:layout_width="68dp"
+            android:layout_height="68dp"
             android:contentDescription="ChessVision Icon"
             android:src="@drawable/ic_chessvision_logo" />
 
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
+            android:layout_marginTop="10dp"
             android:letterSpacing="-0.02"
-            android:text="ChessVision"
+            android:text="ChessVision Suite"
             android:textColor="#F8FAFC"
-            android:textSize="26sp"
+            android:textSize="25sp"
             android:textStyle="bold" />
 
         <TextView
@@ -37,7 +37,7 @@
             android:background="@drawable/bg_badge_emerald"
             android:paddingHorizontal="12dp"
             android:paddingVertical="4dp"
-            android:text="MAGNUS STOCKFISH 19  •  V2 HUMANIZED"
+            android:text="MAGNUS STOCKFISH 19  •  V3 PRO SUITE"
             android:textColor="#34D399"
             android:textSize="11sp"
             android:textStyle="bold" />
@@ -46,10 +46,10 @@
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="20dp"
+            android:layout_marginTop="18dp"
             android:background="@drawable/bg_card_surface"
             android:orientation="vertical"
-            android:padding="16dp">
+            android:padding="15dp">
 
             <TextView
                 android:layout_width="wrap_content"
@@ -63,7 +63,7 @@
                 android:id="@+id/tvStatusOverlay"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
+                android:layout_marginTop="7dp"
                 android:text="Checking overlay permission..."
                 android:textColor="#E2E8F0"
                 android:textSize="13sp" />
@@ -72,7 +72,7 @@
                 android:id="@+id/tvStatusEngine"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="5dp"
+                android:layout_marginTop="4dp"
                 android:text="Checking Stockfish binary..."
                 android:textColor="#E2E8F0"
                 android:textSize="13sp" />
@@ -81,33 +81,34 @@
                 android:id="@+id/tvStatusModel"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="5dp"
+                android:layout_marginTop="4dp"
                 android:text="Checking ONNX model..."
                 android:textColor="#E2E8F0"
                 android:textSize="13sp" />
         </LinearLayout>
 
-        <!-- Real Player Persona & Humanized Elo Card -->
+        <!-- 9 GM Personas & Target Review Accuracy Card -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="14dp"
+            android:layout_marginTop="13dp"
             android:background="@drawable/bg_card_surface"
             android:orientation="vertical"
-            android:padding="16dp">
+            android:padding="15dp">
 
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="PLAYER PERSONA &amp; HUMANIZED ELO"
+                android:text="PLAYER PERSONA (9 GM STYLES)"
                 android:textColor="#64748B"
                 android:textSize="11sp"
                 android:textStyle="bold" />
 
+            <!-- Row 1 -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="10dp"
+                android:layout_marginTop="9dp"
                 android:orientation="horizontal">
 
                 <TextView
@@ -116,11 +117,11 @@
                     android:layout_height="wrap_content"
                     android:layout_marginEnd="6dp"
                     android:layout_weight="1"
-                    android:background="@drawable/bg_chip_active"
+                    android:background="@drawable/bg_chip"
                     android:gravity="center"
                     android:paddingVertical="8dp"
                     android:text="SF Max"
-                    android:textColor="#F8FAFC"
+                    android:textColor="#94A3B8"
                     android:textSize="12sp"
                     android:textStyle="bold" />
 
@@ -130,10 +131,59 @@
                     android:layout_height="wrap_content"
                     android:layout_marginEnd="6dp"
                     android:layout_weight="1"
-                    android:background="@drawable/bg_chip"
+                    android:background="@drawable/bg_chip_active"
                     android:gravity="center"
                     android:paddingVertical="8dp"
                     android:text="Magnus"
+                    android:textColor="#F8FAFC"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/personaFischer"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_chip"
+                    android:gravity="center"
+                    android:paddingVertical="8dp"
+                    android:text="Fischer"
+                    android:textColor="#94A3B8"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
+            <!-- Row 2 -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="7dp"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/personaKasparov"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="6dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_chip"
+                    android:gravity="center"
+                    android:paddingVertical="8dp"
+                    android:text="Kasparov"
+                    android:textColor="#94A3B8"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/personaKarpov"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="6dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_chip"
+                    android:gravity="center"
+                    android:paddingVertical="8dp"
+                    android:text="Karpov"
                     android:textColor="#94A3B8"
                     android:textSize="12sp"
                     android:textStyle="bold" />
@@ -152,10 +202,11 @@
                     android:textStyle="bold" />
             </LinearLayout>
 
+            <!-- Row 3 -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
+                android:layout_marginTop="7dp"
                 android:orientation="horizontal">
 
                 <TextView
@@ -173,6 +224,20 @@
                     android:textStyle="bold" />
 
                 <TextView
+                    android:id="@+id/personaGambit"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="6dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_chip"
+                    android:gravity="center"
+                    android:paddingVertical="8dp"
+                    android:text="Gambit"
+                    android:textColor="#94A3B8"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+
+                <TextView
                     android:id="@+id/personaHuman"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
@@ -180,12 +245,13 @@
                     android:background="@drawable/bg_chip"
                     android:gravity="center"
                     android:paddingVertical="8dp"
-                    android:text="Humanized Elo"
+                    android:text="Human Elo"
                     android:textColor="#94A3B8"
                     android:textSize="12sp"
                     android:textStyle="bold" />
             </LinearLayout>
 
+            <!-- Human Elo Slider -->
             <LinearLayout
                 android:id="@+id/humanEloContainer"
                 android:layout_width="match_parent"
@@ -217,132 +283,167 @@
                         android:textStyle="bold" />
                 </LinearLayout>
 
-                    <SeekBar
-                        android:id="@+id/seekHumanElo"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="6dp"
-                        android:max="15"
-                        android:progress="2"
-                        android:progressTint="#EC4899"
-                        android:thumbTint="#F472B6" />
-                </LinearLayout>
-
-                <!-- Target Review Accuracy Controller -->
-                <LinearLayout
-                    android:id="@+id/targetAccuracyContainer"
+                <SeekBar
+                    android:id="@+id/seekHumanElo"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="14dp"
-                    android:orientation="vertical">
+                    android:layout_marginTop="5dp"
+                    android:max="15"
+                    android:progress="2"
+                    android:progressTint="#EC4899"
+                    android:thumbTint="#F472B6" />
+            </LinearLayout>
 
-                    <LinearLayout
-                        android:layout_width="match_parent"
+            <!-- Target Review Accuracy Controller -->
+            <LinearLayout
+                android:id="@+id/targetAccuracyContainer"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="13dp"
+                android:orientation="vertical">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:layout_width="0dp"
                         android:layout_height="wrap_content"
-                        android:gravity="center_vertical"
-                        android:orientation="horizontal">
+                        android:layout_weight="1"
+                        android:text="TARGET REVIEW ACCURACY"
+                        android:textColor="#64748B"
+                        android:textSize="11sp"
+                        android:textStyle="bold" />
 
-                        <TextView
-                            android:layout_width="0dp"
-                            android:layout_height="wrap_content"
-                            android:layout_weight="1"
-                            android:text="TARGET REVIEW ACCURACY"
-                            android:textColor="#64748B"
-                            android:textSize="11sp"
-                            android:textStyle="bold" />
-
-                        <TextView
-                            android:id="@+id/tvTargetAccuracy"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:text="84% (Realistic)"
-                            android:textColor="#34D399"
-                            android:textSize="13sp"
-                            android:textStyle="bold" />
-                    </LinearLayout>
-
-                    <SeekBar
-                        android:id="@+id/seekTargetAccuracy"
-                        android:layout_width="match_parent"
+                    <TextView
+                        android:id="@+id/tvTargetAccuracy"
+                        android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="6dp"
-                        android:max="35"
-                        android:progress="19"
-                        android:progressTint="#10B981"
-                        android:thumbTint="#34D399" />
+                        android:text="84% (Realistic)"
+                        android:textColor="#34D399"
+                        android:textSize="13sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
 
-                    <LinearLayout
-                        android:layout_width="match_parent"
+                <SeekBar
+                    android:id="@+id/seekTargetAccuracy"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="5dp"
+                    android:max="35"
+                    android:progress="19"
+                    android:progressTint="#10B981"
+                    android:thumbTint="#34D399" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="7dp"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:id="@+id/chipAcc76"
+                        android:layout_width="0dp"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="8dp"
-                        android:orientation="horizontal">
+                        android:layout_marginEnd="6dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/bg_chip"
+                        android:gravity="center"
+                        android:paddingVertical="6dp"
+                        android:text="76%"
+                        android:textColor="#CBD5E1"
+                        android:textSize="11sp"
+                        android:textStyle="bold" />
 
-                        <TextView
-                            android:id="@+id/chipAcc76"
-                            android:layout_width="0dp"
-                            android:layout_height="wrap_content"
-                            android:layout_marginEnd="6dp"
-                            android:layout_weight="1"
-                            android:background="@drawable/bg_chip"
-                            android:gravity="center"
-                            android:paddingVertical="6dp"
-                            android:text="76%"
-                            android:textColor="#CBD5E1"
-                            android:textSize="11sp"
-                            android:textStyle="bold" />
+                    <TextView
+                        android:id="@+id/chipAcc84"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="6dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/bg_chip"
+                        android:gravity="center"
+                        android:paddingVertical="6dp"
+                        android:text="84%"
+                        android:textColor="#CBD5E1"
+                        android:textSize="11sp"
+                        android:textStyle="bold" />
 
-                        <TextView
-                            android:id="@+id/chipAcc84"
-                            android:layout_width="0dp"
-                            android:layout_height="wrap_content"
-                            android:layout_marginEnd="6dp"
-                            android:layout_weight="1"
-                            android:background="@drawable/bg_chip"
-                            android:gravity="center"
-                            android:paddingVertical="6dp"
-                            android:text="84%"
-                            android:textColor="#CBD5E1"
-                            android:textSize="11sp"
-                            android:textStyle="bold" />
+                    <TextView
+                        android:id="@+id/chipAcc90"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="6dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/bg_chip"
+                        android:gravity="center"
+                        android:paddingVertical="6dp"
+                        android:text="90%"
+                        android:textColor="#CBD5E1"
+                        android:textSize="11sp"
+                        android:textStyle="bold" />
 
-                        <TextView
-                            android:id="@+id/chipAcc90"
-                            android:layout_width="0dp"
-                            android:layout_height="wrap_content"
-                            android:layout_marginEnd="6dp"
-                            android:layout_weight="1"
-                            android:background="@drawable/bg_chip"
-                            android:gravity="center"
-                            android:paddingVertical="6dp"
-                            android:text="90%"
-                            android:textColor="#CBD5E1"
-                            android:textSize="11sp"
-                            android:textStyle="bold" />
-
-                        <TextView
-                            android:id="@+id/chipAccMax"
-                            android:layout_width="0dp"
-                            android:layout_height="wrap_content"
-                            android:layout_weight="1"
-                            android:background="@drawable/bg_chip"
-                            android:gravity="center"
-                            android:paddingVertical="6dp"
-                            android:text="100%"
-                            android:textColor="#CBD5E1"
-                            android:textSize="11sp"
-                            android:textStyle="bold" />
-                    </LinearLayout>
+                    <TextView
+                        android:id="@+id/chipAccMax"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:background="@drawable/bg_chip"
+                        android:gravity="center"
+                        android:paddingVertical="6dp"
+                        android:text="100%"
+                        android:textColor="#CBD5E1"
+                        android:textSize="11sp"
+                        android:textStyle="bold" />
                 </LinearLayout>
             </LinearLayout>
+
+            <!-- Mode Switches: Coach Hint Mode & Human Book -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/chipCoachMode"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="6dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_chip"
+                    android:gravity="center"
+                    android:paddingVertical="8dp"
+                    android:text="Mode: Auto Arrows"
+                    android:textColor="#CBD5E1"
+                    android:textSize="11sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/chipHumanBook"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_chip_active"
+                    android:gravity="center"
+                    android:paddingVertical="8dp"
+                    android:text="Opening Book: ON"
+                    android:textColor="#F8FAFC"
+                    android:textSize="11sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+        </LinearLayout>
 
         <!-- Engine Think Time Card -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="14dp"
+            android:layout_marginTop="13dp"
             android:background="@drawable/bg_card_surface"
             android:orientation="vertical"
-            android:padding="16dp">
+            android:padding="15dp">
 
             <LinearLayout
                 android:layout_width="match_parent"
@@ -373,7 +474,7 @@
                 android:id="@+id/seekThinkTime"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="10dp"
+                android:layout_marginTop="8dp"
                 android:max="25"
                 android:progress="6"
                 android:progressTint="#A855F7"
@@ -382,7 +483,7 @@
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="10dp"
+                android:layout_marginTop="8dp"
                 android:orientation="horizontal">
 
                 <TextView
@@ -393,7 +494,7 @@
                     android:layout_weight="1"
                     android:background="@drawable/bg_chip"
                     android:gravity="center"
-                    android:paddingVertical="8dp"
+                    android:paddingVertical="7dp"
                     android:text="Fast 400ms"
                     android:textColor="#CBD5E1"
                     android:textSize="12sp" />
@@ -406,7 +507,7 @@
                     android:layout_weight="1"
                     android:background="@drawable/bg_chip"
                     android:gravity="center"
-                    android:paddingVertical="8dp"
+                    android:paddingVertical="7dp"
                     android:text="800ms"
                     android:textColor="#CBD5E1"
                     android:textSize="12sp" />
@@ -418,7 +519,7 @@
                     android:layout_weight="1"
                     android:background="@drawable/bg_chip"
                     android:gravity="center"
-                    android:paddingVertical="8dp"
+                    android:paddingVertical="7dp"
                     android:text="Deep 1.5s"
                     android:textColor="#CBD5E1"
                     android:textSize="12sp" />
@@ -428,8 +529,8 @@
         <androidx.appcompat.widget.AppCompatButton
             android:id="@+id/btnOverlayPermission"
             android:layout_width="match_parent"
-            android:layout_height="52dp"
-            android:layout_marginTop="18dp"
+            android:layout_height="50dp"
+            android:layout_marginTop="16dp"
             android:background="@drawable/bg_btn_secondary"
             android:text="1. Allow Display Over Other Apps"
             android:textAllCaps="false"
@@ -440,8 +541,8 @@
         <androidx.appcompat.widget.AppCompatButton
             android:id="@+id/btnLaunchOverlay"
             android:layout_width="match_parent"
-            android:layout_height="54dp"
-            android:layout_marginTop="12dp"
+            android:layout_height="52dp"
+            android:layout_marginTop="10dp"
             android:background="@drawable/bg_btn_primary"
             android:text="Launch Floating Overlay"
             android:textAllCaps="false"
@@ -449,18 +550,57 @@
             android:textSize="15sp"
             android:textStyle="bold" />
 
-        <TextView
+        <androidx.appcompat.widget.AppCompatButton
+            android:id="@+id/btnOpenAnalysis"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:layout_marginTop="10dp"
+            android:background="@drawable/bg_btn_secondary"
+            android:text="Open Interactive Analysis Board"
+            android:textAllCaps="false"
+            android:textColor="#E2E8F0"
+            android:textSize="14sp"
+            android:textStyle="bold" />
+
+        <!-- Game Vault Card -->
+        <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
+            android:layout_marginTop="15dp"
             android:background="@drawable/bg_card_surface"
-            android:lineSpacingExtra="4dp"
-            android:padding="14dp"
-            android:text="Quick Guide
-1. Pick a Player Persona or Humanized Elo and tap Launch Floating Overlay.
-2. Open any chess match and tap Start on the floating pill.
-3. Tap ⚙ on the pill anytime to switch personas, toggle alt dashed lines, eval bar, or flip sides."
-            android:textColor="#94A3B8"
-            android:textSize="12sp" />
+            android:orientation="vertical"
+            android:padding="15dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="GAME VAULT &amp; MISTAKE TRAINER"
+                    android:textColor="#A78BFA"
+                    android:textSize="11sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tvVaultCount"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="0 games"
+                    android:textColor="#64748B"
+                    android:textSize="11sp" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/vaultGamesContainer"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:orientation="vertical" />
+        </LinearLayout>
     </LinearLayout>
 </ScrollView>

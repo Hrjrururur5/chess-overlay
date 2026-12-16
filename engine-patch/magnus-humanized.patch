@@ -21,15 +21,16 @@ index de6efa2..543749a 100644
  		nnue/features/pp_3wide.h nnue/layers/affine_transform.h nnue/layers/affine_transform_sparse_input.h \
  		nnue/layers/clipped_relu.h nnue/layers/sqr_clipped_relu.h nnue/nnue_accumulator.h \
 diff --git a/src/engine.cpp b/src/engine.cpp
-index 484fc4b..7a172d8 100644
+index 484fc4b..2b8e748 100644
 --- a/src/engine.cpp
 +++ b/src/engine.cpp
-@@ -118,6 +118,14 @@ Engine::Engine(std::optional<std::filesystem::path> path) :
+@@ -118,6 +118,15 @@ Engine::Engine(std::optional<std::filesystem::path> path) :
  
      options.add("UCI_ShowWDL", Option(false));
  
 +    options.add("HumanStyle",
-+                Option("Magnus var Off var Magnus var Tal var Hikaru var Human", "Magnus"));
++                Option("Magnus var Off var Magnus var Tal var Hikaru var Fischer var Kasparov var Karpov var Gambit var Human",
++                       "Magnus"));
 +    options.add("Contempt", Option(24, -100, 100));
 +    options.add("HumanMargin", Option(85, 0, 350));
 +    options.add("HumanRandomness", Option(35, 0, 100));
@@ -41,10 +42,10 @@ index 484fc4b..7a172d8 100644
            Tablebases::init(o);
 diff --git a/src/human.cpp b/src/human.cpp
 new file mode 100644
-index 0000000..3adedf9
+index 0000000..84bdc07
 --- /dev/null
 +++ b/src/human.cpp
-@@ -0,0 +1,662 @@
+@@ -0,0 +1,778 @@
 +/*
 +  MagnusStockfish — Humanized Grandmaster Modifications for Stockfish
 +*/
@@ -242,6 +243,56 @@ index 0000000..3adedf9
 +        break;
 +    }
 +
++    case Style::Fischer: {
++        // Razor-sharp classical purity: bishop pair, open center, active rooks, passed pawns
++        if (pos.count<BISHOP>(c) >= 2)
++            bonus += 10;
++        bonus += popcount(pos.pieces(c, PAWN, BISHOP, KNIGHT) & CenterSquaresBB) * 3;
++        bonus += count_rooks_on_open_or_7th(pos, c) * 2;
++        bonus += king_attack_pressure(pos, c);
++        bonus -= count_doubled_pawns(pos, c) * 4;
++        break;
++    }
++
++    case Style::Kasparov: {
++        // Dynamic piece activity, central domination, relentless initiative
++        bonus += king_attack_pressure(pos, c) * 2;
++        bonus += popcount(pos.pieces(c, KNIGHT, BISHOP, ROOK, QUEEN) & ExtendedCenterBB) * 2;
++        bonus += count_rooks_on_open_or_7th(pos, c);
++        if (pos.count<BISHOP>(c) >= 2)
++            bonus += 6;
++        bonus += count_passed_pawns_weighted(pos, c);
++        break;
++    }
++
++    case Style::Karpov: {
++        // Boa-constrictor prophylaxis: pristine pawn structure, king safety, space & endgame squeeze
++        bonus += king_shield_score(pos, c) * (isEndgame ? 0 : 4);
++        bonus -= count_doubled_pawns(pos, c) * 5;
++        bonus += popcount(pos.pieces(c, PAWN) & ExtendedCenterBB) * 2;
++        bonus += count_passed_pawns_weighted(pos, c) * (isEndgame ? 2 : 1);
++        bonus += count_rooks_on_open_or_7th(pos, c);
++        if (isEndgame)
++        {
++            Square ksq = pos.square<KING>(c);
++            int    cd  = std::abs(int(file_of(ksq)) - 3) + std::abs(int(rank_of(ksq)) - 3);
++            bonus += (7 - cd) * 3;
++        }
++        break;
++    }
++
++    case Style::Gambit: {
++        // Maximum development speed, open lines toward enemy king, queen-on-board chaos
++        bonus += king_attack_pressure(pos, c) * 3;
++        if (pos.count<QUEEN>(c) > 0 && pos.count<QUEEN>(~c) > 0)
++            bonus += 8;
++        Bitboard enemyHalf = (c == WHITE) ? (Rank5BB | Rank6BB | Rank7BB | Rank8BB)
++                                          : (Rank4BB | Rank3BB | Rank2BB | Rank1BB);
++        bonus += popcount(pos.pieces(c, KNIGHT, BISHOP, ROOK, QUEEN) & enemyHalf) * 4;
++        bonus += count_rooks_on_open_or_7th(pos, c) * 2;
++        break;
++    }
++
 +    case Style::Human: {
 +        if (pos.count<BISHOP>(c) >= 2)
 +            bonus += 5;
@@ -408,6 +459,64 @@ index 0000000..3adedf9
 +        break;
 +    }
 +
++    case Style::Fischer: {
++        if (pt == BISHOP && (square_bb(to) & ExtendedCenterBB))
++            bonus += 6.0;
++        if (square_bb(to) & CenterSquaresBB)
++            bonus += 5.0;
++        if (pt == ROOK && (pos.pieces(us, PAWN) & file_bb(to)) == 0)
++            bonus += 5.0;
++        if (isCheck)
++            bonus += 4.5;
++        if (isCastle)
++            bonus += 4.0;
++        break;
++    }
++
++    case Style::Kasparov: {
++        Square enemyK = pos.square<KING>(them);
++        if (sq_distance(to, enemyK) < sq_distance(from, enemyK) && pt != KING)
++            bonus += 5.5;
++        if (square_bb(to) & CenterSquaresBB)
++            bonus += 5.0;
++        if (isCheck)
++            bonus += 5.5;
++        if (advance > 0 && (pt == PAWN || pt == KNIGHT || pt == BISHOP))
++            bonus += 4.0;
++        break;
++    }
++
++    case Style::Karpov: {
++        if (isCastle)
++            bonus += 6.5;
++        if (square_bb(to) & ExtendedCenterBB)
++            bonus += 4.5;
++        if (pt == ROOK && (pos.pieces(us, PAWN) & file_bb(to)) == 0)
++            bonus += 5.5;
++        // Loves clean trades when slightly ahead to enter superior technical endgames
++        if (isCapture && topCp >= 35)
++            bonus += 5.5;
++        // Dislikes reckless unforced pawn lunges in front of own king
++        if (pt == PAWN && !isCapture && toRelRank >= 3 && (square_bb(from) & (FileFBB | FileGBB | FileHBB)))
++            bonus -= 4.5;
++        break;
++    }
++
++    case Style::Gambit: {
++        Square enemyK = pos.square<KING>(them);
++        if (sq_distance(to, enemyK) < sq_distance(from, enemyK) && pt != KING)
++            bonus += 8.0;
++        if (isCheck)
++            bonus += 9.5;
++        if (isCapture)
++            bonus += 5.5;
++        if (advance > 0 && pt != KING)
++            bonus += advance * 2.8;
++        if (isCapture && type_of(pos.piece_on(to)) == QUEEN && topCp < 180)
++            bonus -= 9.5;
++        break;
++    }
++
 +    case Style::Human: {
 +        if (square_bb(to) & ExtendedCenterBB)
 +            bonus += 4.5;
@@ -439,6 +548,14 @@ index 0000000..3adedf9
 +        cfg.style = Style::Tal;
 +    else if (styleOpt == "Hikaru")
 +        cfg.style = Style::Hikaru;
++    else if (styleOpt == "Fischer")
++        cfg.style = Style::Fischer;
++    else if (styleOpt == "Kasparov")
++        cfg.style = Style::Kasparov;
++    else if (styleOpt == "Karpov")
++        cfg.style = Style::Karpov;
++    else if (styleOpt == "Gambit")
++        cfg.style = Style::Gambit;
 +    else if (styleOpt == "Human")
 +        cfg.style = Style::Human;
 +    else
@@ -709,10 +826,10 @@ index 0000000..3adedf9
 +}  // namespace Stockfish::Human
 diff --git a/src/human.h b/src/human.h
 new file mode 100644
-index 0000000..445b14b
+index 0000000..0689934
 --- /dev/null
 +++ b/src/human.h
-@@ -0,0 +1,73 @@
+@@ -0,0 +1,77 @@
 +/*
 +  MagnusStockfish — Humanized Grandmaster Modifications for Stockfish
 +  Adds human/Magnus-style dynamic contempt, positional evaluation nudges,
@@ -744,6 +861,10 @@ index 0000000..445b14b
 +    Magnus,
 +    Tal,
 +    Hikaru,
++    Fischer,
++    Kasparov,
++    Karpov,
++    Gambit,
 +    Human
 +};
 +

@@ -30,6 +30,8 @@ class MainActivity : AppCompatActivity() {
         const val KEY_HUMAN_ELO = "human_elo"
         const val KEY_TARGET_ACC = "target_accuracy"
         const val KEY_THINK_MS = "think_time_ms"
+        const val KEY_COACH_HINT = "coach_hint_mode"
+        const val KEY_USE_BOOK = "use_opening_book"
     }
 
     private lateinit var tvStatusOverlay: TextView
@@ -43,13 +45,19 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvTargetAccuracy: TextView
     private lateinit var seekTargetAccuracy: SeekBar
     private lateinit var targetAccuracyContainer: LinearLayout
+    private lateinit var chipCoachMode: TextView
+    private lateinit var chipHumanBook: TextView
     private lateinit var btnOverlayPermission: Button
     private lateinit var btnLaunchOverlay: Button
+    private lateinit var tvVaultCount: TextView
+    private lateinit var vaultGamesContainer: LinearLayout
 
     private var thinkTimeMs: Long = 800L
     private var selectedPersona: PlayerPersona = PlayerPersona.MAGNUS
     private var humanElo: Int = 1550
     private var targetAccuracy: Int = 86
+    private var coachHintMode: Boolean = false
+    private var useOpeningBook: Boolean = true
 
     private val notificationPermLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -67,6 +75,8 @@ class MainActivity : AppCompatActivity() {
                 putExtra(ChessOverlayService.EXTRA_PERSONA, selectedPersona.name)
                 putExtra(ChessOverlayService.EXTRA_HUMAN_ELO, humanElo)
                 putExtra(ChessOverlayService.EXTRA_TARGET_ACCURACY, targetAccuracy)
+                putExtra(ChessOverlayService.EXTRA_COACH_HINT_MODE, coachHintMode)
+                putExtra(ChessOverlayService.EXTRA_USE_BOOK, useOpeningBook)
             }
             ContextCompat.startForegroundService(this, serviceIntent)
             Toast.makeText(this, "Floating HUD launched! Open your chess app.", Toast.LENGTH_SHORT).show()
@@ -92,8 +102,12 @@ class MainActivity : AppCompatActivity() {
         tvTargetAccuracy = findViewById(R.id.tvTargetAccuracy)
         seekTargetAccuracy = findViewById(R.id.seekTargetAccuracy)
         targetAccuracyContainer = findViewById(R.id.targetAccuracyContainer)
+        chipCoachMode = findViewById(R.id.chipCoachMode)
+        chipHumanBook = findViewById(R.id.chipHumanBook)
         btnOverlayPermission = findViewById(R.id.btnOverlayPermission)
         btnLaunchOverlay = findViewById(R.id.btnLaunchOverlay)
+        tvVaultCount = findViewById(R.id.tvVaultCount)
+        vaultGamesContainer = findViewById(R.id.vaultGamesContainer)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
@@ -121,8 +135,12 @@ class MainActivity : AppCompatActivity() {
         val personaViews = mapOf(
             PlayerPersona.MAX to findViewById<TextView>(R.id.personaMax),
             PlayerPersona.MAGNUS to findViewById<TextView>(R.id.personaMagnus),
+            PlayerPersona.FISCHER to findViewById<TextView>(R.id.personaFischer),
+            PlayerPersona.KASPAROV to findViewById<TextView>(R.id.personaKasparov),
+            PlayerPersona.KARPOV to findViewById<TextView>(R.id.personaKarpov),
             PlayerPersona.TAL to findViewById<TextView>(R.id.personaTal),
             PlayerPersona.HIKARU to findViewById<TextView>(R.id.personaHikaru),
+            PlayerPersona.GAMBIT to findViewById<TextView>(R.id.personaGambit),
             PlayerPersona.HUMAN to findViewById<TextView>(R.id.personaHuman)
         )
 
@@ -139,6 +157,16 @@ class MainActivity : AppCompatActivity() {
             tvTargetAccuracy.text = formatAccLabel(targetAccuracy)
             targetAccuracyContainer.visibility =
                 if (selectedPersona == PlayerPersona.MAX) View.GONE else View.VISIBLE
+        }
+
+        fun refreshModeChips() {
+            chipCoachMode.text = if (coachHintMode) "Mode: Coach Hint" else "Mode: Auto Arrows"
+            chipCoachMode.setBackgroundResource(if (coachHintMode) R.drawable.bg_chip_active else R.drawable.bg_chip)
+            chipCoachMode.setTextColor(Color.parseColor(if (coachHintMode) "#F8FAFC" else "#CBD5E1"))
+
+            chipHumanBook.text = if (useOpeningBook) "Opening Book: ON" else "Opening Book: OFF"
+            chipHumanBook.setBackgroundResource(if (useOpeningBook) R.drawable.bg_chip_active else R.drawable.bg_chip)
+            chipHumanBook.setTextColor(Color.parseColor(if (useOpeningBook) "#F8FAFC" else "#94A3B8"))
         }
 
         fun refreshPersonaChips() {
@@ -193,7 +221,19 @@ class MainActivity : AppCompatActivity() {
         findViewById<TextView>(R.id.chipAcc90).setOnClickListener { targetAccuracy = 90; refreshAccuracyUi(); savePrefs() }
         findViewById<TextView>(R.id.chipAccMax).setOnClickListener { targetAccuracy = 100; refreshAccuracyUi(); savePrefs() }
 
+        chipCoachMode.setOnClickListener {
+            coachHintMode = !coachHintMode
+            refreshModeChips()
+            savePrefs()
+        }
+        chipHumanBook.setOnClickListener {
+            useOpeningBook = !useOpeningBook
+            refreshModeChips()
+            savePrefs()
+        }
+
         refreshPersonaChips()
+        refreshModeChips()
 
         btnOverlayPermission.setOnClickListener {
             if (!Settings.canDrawOverlays(this)) {
@@ -216,6 +256,10 @@ class MainActivity : AppCompatActivity() {
                 getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
             mediaProjectionLauncher.launch(projectionManager.createScreenCaptureIntent())
         }
+
+        findViewById<Button>(R.id.btnOpenAnalysis).setOnClickListener {
+            startActivity(Intent(this, AnalysisActivity::class.java))
+        }
     }
 
     private fun loadPrefs() {
@@ -228,6 +272,8 @@ class MainActivity : AppCompatActivity() {
             KEY_TARGET_ACC,
             AccuracyGovernor.defaultAccuracyForPersona(selectedPersona, humanElo)
         ).coerceIn(65, 100)
+        coachHintMode = prefs.getBoolean(KEY_COACH_HINT, false)
+        useOpeningBook = prefs.getBoolean(KEY_USE_BOOK, true)
     }
 
     private fun savePrefs() {
@@ -236,12 +282,76 @@ class MainActivity : AppCompatActivity() {
             .putString(KEY_PERSONA, selectedPersona.name)
             .putInt(KEY_HUMAN_ELO, humanElo)
             .putInt(KEY_TARGET_ACC, targetAccuracy)
+            .putBoolean(KEY_COACH_HINT, coachHintMode)
+            .putBoolean(KEY_USE_BOOK, useOpeningBook)
             .apply()
     }
 
     override fun onResume() {
         super.onResume()
         refreshStatus()
+        refreshGameVault()
+    }
+
+    private fun refreshGameVault() {
+        val games = GameVault.loadAll(this)
+        tvVaultCount.text = if (games.size == 1) "1 game" else "${games.size} games"
+        vaultGamesContainer.removeAllViews()
+
+        if (games.isEmpty()) {
+            val emptyTv = TextView(this).apply {
+                text = "Matches watched by the floating overlay auto-save here with full eval graphs, PGN export, and Mistake Trainer drills."
+                setTextColor(Color.parseColor("#64748B"))
+                textSize = 12f
+                setPadding(4, 6, 4, 4)
+            }
+            vaultGamesContainer.addView(emptyTv)
+            return
+        }
+
+        val density = resources.displayMetrics.density
+        for (g in games.take(12)) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setBackgroundResource(R.drawable.bg_chip)
+                val padH = (12 * density).toInt()
+                val padV = (9 * density).toInt()
+                setPadding(padH, padV, padH, padV)
+                val lp = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
+                lp.bottomMargin = (7 * density).toInt()
+                layoutParams = lp
+                setOnClickListener {
+                    val intent = Intent(this@MainActivity, AnalysisActivity::class.java).apply {
+                        putExtra(AnalysisActivity.EXTRA_GAME_ID, g.id)
+                    }
+                    startActivity(intent)
+                }
+            }
+
+            val topLine = TextView(this).apply {
+                val sideStr = if (g.whiteOnBottom) "♔ W" else "♚ B"
+                text = "${g.openingName.ifBlank { "Match" }}  •  $sideStr  •  ${g.movesUci.size} plies"
+                setTextColor(Color.parseColor("#F8FAFC"))
+                textSize = 13f
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+            }
+
+            val subLine = TextView(this).apply {
+                val accStr = if (g.avgAccuracy > 0) "~${g.avgAccuracy}% acc" else "Analyzed"
+                val mistakeStr = if (g.mistakes.isNotEmpty()) "  •  ${g.mistakes.size} mistake(s) to train" else ""
+                text = "${g.formattedDate()}  •  ${g.persona}  •  $accStr$mistakeStr"
+                setTextColor(Color.parseColor(if (g.mistakes.isNotEmpty()) "#34D399" else "#94A3B8"))
+                textSize = 11f
+                setPadding(0, (2 * density).toInt(), 0, 0)
+            }
+
+            row.addView(topLine)
+            row.addView(subLine)
+            vaultGamesContainer.addView(row)
+        }
     }
 
     private fun refreshStatus() {
@@ -255,8 +365,8 @@ class MainActivity : AppCompatActivity() {
         }
 
         setPillStatus(tvStatusOverlay, "Display Over Apps", overlayOk, "Granted", "Required")
-        setPillStatus(tvStatusEngine, "MagnusStockfish 19 ARM64", engineOk, "Ready", "Missing")
-        setPillStatus(tvStatusModel, "Fenshot ONNX + Move Tracker", modelOk, "Loaded", "Missing")
+        setPillStatus(tvStatusEngine, "MagnusStockfish 19 (9 Personas)", engineOk, "Ready", "Missing")
+        setPillStatus(tvStatusModel, "ONNX Vision + Legal Move Tracker", modelOk, "Loaded", "Missing")
 
         btnOverlayPermission.visibility = if (overlayOk) View.GONE else View.VISIBLE
         btnLaunchOverlay.isEnabled = overlayOk

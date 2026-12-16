@@ -33,13 +33,16 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import kotlinx.coroutines.*
+import java.util.UUID
 import kotlin.math.abs
 import kotlin.math.min
+import kotlin.random.Random
 
 class ChessOverlayService : Service() {
 
@@ -50,13 +53,23 @@ class ChessOverlayService : Service() {
         const val EXTRA_PERSONA = "persona"
         const val EXTRA_HUMAN_ELO = "human_elo"
         const val EXTRA_TARGET_ACCURACY = "target_accuracy"
+        const val EXTRA_COACH_HINT_MODE = "coach_hint_mode"
+        const val EXTRA_USE_BOOK = "use_book"
+
         private const val KEY_SHOW_ALT = "show_alt_arrow"
         private const val KEY_SHOW_BAR = "show_eval_bar"
+        private const val KEY_SHOW_THREAT = "show_threat_arrow"
+        private const val KEY_SHOW_PV = "show_pv_bar"
+        private const val KEY_COACH_HINT = "coach_hint_mode"
+        private const val KEY_USE_BOOK = "use_opening_book"
+        private const val KEY_HUMAN_PACING = "human_pacing"
+        private const val KEY_OPACITY = "overlay_opacity"
         private const val KEY_LOCKED_BOX = "locked_box"
         private const val KEY_BOX_LEFT = "box_left"
         private const val KEY_BOX_TOP = "box_top"
         private const val KEY_BOX_RIGHT = "box_right"
         private const val KEY_BOX_BOTTOM = "box_bottom"
+
         private const val CHANNEL_ID = "chess_overlay_channel"
         private const val NOTIF_ID = 1042
         private const val MIN_FRAME_INTERVAL_MS = 220L
@@ -71,6 +84,7 @@ class ChessOverlayService : Service() {
     private var statusDot: View? = null
     private var hudMiniEval: TextView? = null
     private var tvHudLiveAcc: TextView? = null
+    private var btnHudHint: TextView? = null
 
     private var mediaProjection: MediaProjection? = null
     private var virtualDisplay: VirtualDisplay? = null
@@ -99,12 +113,28 @@ class ChessOverlayService : Service() {
     private var thinkTimeMs = 800L
     private var running = false
     private var whiteOnBottom = true
+    private var coachHintMode = false
+    private var humanPacing = true
+    private var overlayOpacityPct = 100
+    private var hintRevealStage = 0 // 0=hidden, 1=origin only, 2=full arrow
+
     private var arrowBoardFingerprint: FloatArray? = null
     private var idleBoardFingerprint: FloatArray? = null
     private var idleSkipCount = 0
     private var lastAutoRelockMs = 0L
     private var lastShownResult: EngineResult? = null
+    private var lastShownState: BoardState? = null
     private var lastShownSide: Char = 'w'
+
+    // Live GameVault recording & blunder detection state
+    private var activeGameId: String = UUID.randomUUID().toString()
+    private var activeGameStartMs: Long = System.currentTimeMillis()
+    private val gameEvalsWhiteCp = ArrayList<Int?>()
+    private val gameMistakes = ArrayList<MistakeEntry>()
+    private var lastMyTurnState: BoardState? = null
+    private var lastMyTurnBestUci: String? = null
+    private var lastMyTurnWhiteCp: Int? = null
+    private var lastEnemyWhiteCp: Int? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -136,6 +166,10 @@ class ChessOverlayService : Service() {
                 manualBoardLocked = true
             }
         }
+        coachHintMode = prefs.getBoolean(KEY_COACH_HINT, false)
+        humanPacing = prefs.getBoolean(KEY_HUMAN_PACING, true)
+        overlayOpacityPct = prefs.getInt(KEY_OPACITY, 100).coerceIn(25, 100)
+        stockfish.useOpeningBook = prefs.getBoolean(KEY_USE_BOOK, true)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -146,6 +180,12 @@ class ChessOverlayService : Service() {
         stockfish.humanElo = intent?.getIntExtra(EXTRA_HUMAN_ELO, 1550) ?: 1550
         val defaultAcc = AccuracyGovernor.defaultAccuracyForPersona(stockfish.persona, stockfish.humanElo)
         stockfish.targetAccuracy = (intent?.getIntExtra(EXTRA_TARGET_ACCURACY, defaultAcc) ?: defaultAcc).coerceIn(65, 100)
+        if (intent?.hasExtra(EXTRA_COACH_HINT_MODE) == true) {
+            coachHintMode = intent.getBooleanExtra(EXTRA_COACH_HINT_MODE, coachHintMode)
+        }
+        if (intent?.hasExtra(EXTRA_USE_BOOK) == true) {
+            stockfish.useOpeningBook = intent.getBooleanExtra(EXTRA_USE_BOOK, stockfish.useOpeningBook)
+        }
 
         val resultCode = intent?.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED) ?: Activity.RESULT_CANCELED
         val resultData: Intent? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -189,8 +229,8 @@ class ChessOverlayService : Service() {
             )
         }
         val notification: Notification = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("ChessVision Stockfish")
-            .setContentText("Floating HUD active — tap Start over a board")
+            .setContentTitle("ChessVision v3 Stockfish")
+            .setContentText("Floating HUD active — auto-saving games to Vault")
             .setSmallIcon(android.R.drawable.ic_menu_compass)
             .setOngoing(true)
             .build()
@@ -250,9 +290,15 @@ class ChessOverlayService : Service() {
     }
 
     private fun setupOverlays() {
+        val prefs = getSharedPreferences(MainActivity.PREFS_NAME, Context.MODE_PRIVATE)
         arrowOverlay = ArrowOverlayView(this).apply {
             this.boardRect = RectF(this@ChessOverlayService.boardRect)
             this.whiteOnBottom = this@ChessOverlayService.whiteOnBottom
+            this.showAltArrow = prefs.getBoolean(KEY_SHOW_ALT, true)
+            this.showEvalBar = prefs.getBoolean(KEY_SHOW_BAR, true)
+            this.showThreatArrow = prefs.getBoolean(KEY_SHOW_THREAT, true)
+            this.showPvBar = prefs.getBoolean(KEY_SHOW_PV, true)
+            this.alpha = overlayOpacityPct / 100f
         }
         arrowParams = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
@@ -277,6 +323,7 @@ class ChessOverlayService : Service() {
         hudView = LayoutInflater.from(this).inflate(R.layout.layout_floating_hud, null)
         statusDot = hudView.findViewById(R.id.statusDot)
         hudMiniEval = hudView.findViewById(R.id.tvHudMiniEval)
+        btnHudHint = hudView.findViewById(R.id.btnHudHint)
 
         val hudParams = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -284,21 +331,50 @@ class ChessOverlayService : Service() {
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
             PixelFormat.TRANSLUCENT
-        ).apply { gravity = Gravity.TOP or Gravity.START; x = 36; y = 130 }
+        ).apply { gravity = Gravity.TOP or Gravity.START; x = 30; y = 126 }
         windowManager.addView(hudView, hudParams)
 
         val btnStart = hudView.findViewById<TextView>(R.id.btnStart)
+        val btnStealth = hudView.findViewById<TextView>(R.id.btnStealth)
         val btnFit = hudView.findViewById<TextView>(R.id.btnFit)
         val btnMenu = hudView.findViewById<TextView>(R.id.btnMenu)
+        val btnRescan = hudView.findViewById<TextView>(R.id.btnRescan)
+        val btnClose = hudView.findViewById<TextView>(R.id.btnClose)
+        val drawerScroll = hudView.findViewById<ScrollView>(R.id.hudDrawerScroll)
 
         arrowOverlay.onBoardRectAdjusted = { rect ->
             boardRect = RectF(rect)
+        }
+
+        // Coach Hint button on top pill (cycles Hidden -> Piece Highlight -> Full Arrow)
+        btnHudHint?.visibility = if (coachHintMode) View.VISIBLE else View.GONE
+        btnHudHint?.setOnClickListener {
+            val res = lastShownResult ?: return@setOnClickListener
+            val st = lastShownState
+            hintRevealStage = when (hintRevealStage) {
+                0 -> 1
+                1 -> 2
+                else -> 0
+            }
+            applyDisplayForResult(res, st, lastShownSide)
+        }
+
+        // Stealth Peek / Hide button on top pill
+        btnStealth.setOnClickListener {
+            arrowOverlay.stealthHidden = !arrowOverlay.stealthHidden
+            btnStealth.alpha = if (arrowOverlay.stealthHidden) 0.42f else 1.0f
+            Toast.makeText(
+                this,
+                if (arrowOverlay.stealthHidden) "Stealth Hide ON (still tracking)" else "Overlay visible",
+                Toast.LENGTH_SHORT
+            ).show()
         }
 
         btnFit.setOnClickListener {
             val entering = !arrowOverlay.alignMode
             arrowOverlay.alignMode = entering
             if (entering) {
+                arrowOverlay.stealthHidden = false
                 btnFit.text = "Lock"
                 btnFit.setTextColor(Color.parseColor("#10B981"))
                 arrowParams.flags = arrowParams.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
@@ -308,6 +384,7 @@ class ChessOverlayService : Service() {
                     scanJob?.cancel()
                     arrowOverlay.bestMoveUci = null
                     arrowOverlay.secondMoveUci = null
+                    arrowOverlay.threatMoveUci = null
                 }
             } else {
                 btnFit.text = "Fit"
@@ -317,7 +394,6 @@ class ChessOverlayService : Service() {
                 manualBoardLocked = true
                 saveLockedBoxPref(true, boardRect)
 
-                // Wait briefly so the pink alignment grid disappears before capturing & snapping
                 serviceScope.launch {
                     delay(140L)
                     forceNextFrame = true
@@ -366,10 +442,6 @@ class ChessOverlayService : Service() {
             }
         }
 
-        val btnRescan = hudView.findViewById<TextView>(R.id.btnRescan)
-        val btnClose = hudView.findViewById<TextView>(R.id.btnClose)
-        val drawer = hudView.findViewById<LinearLayout>(R.id.hudDrawer)
-
         val dragTouchListener = object : View.OnTouchListener {
             private var startX = 0; private var startY = 0
             private var downX = 0f; private var downY = 0f
@@ -403,16 +475,21 @@ class ChessOverlayService : Service() {
         hudMiniEval?.setOnTouchListener(dragTouchListener)
 
         btnMenu.setOnClickListener {
-            val open = drawer.visibility != View.VISIBLE
-            drawer.visibility = if (open) View.VISIBLE else View.GONE
+            val open = drawerScroll.visibility != View.VISIBLE
+            drawerScroll.visibility = if (open) View.VISIBLE else View.GONE
             btnMenu.setTextColor(Color.parseColor(if (open) "#F472B6" else "#CBD5E1"))
         }
 
+        // 9 GM Personas
         val personaChips = mapOf(
             PlayerPersona.MAX to hudView.findViewById<TextView>(R.id.hudPersonaMax),
             PlayerPersona.MAGNUS to hudView.findViewById<TextView>(R.id.hudPersonaMagnus),
+            PlayerPersona.FISCHER to hudView.findViewById<TextView>(R.id.hudPersonaFischer),
+            PlayerPersona.KASPAROV to hudView.findViewById<TextView>(R.id.hudPersonaKasparov),
+            PlayerPersona.KARPOV to hudView.findViewById<TextView>(R.id.hudPersonaKarpov),
             PlayerPersona.TAL to hudView.findViewById<TextView>(R.id.hudPersonaTal),
             PlayerPersona.HIKARU to hudView.findViewById<TextView>(R.id.hudPersonaHikaru),
+            PlayerPersona.GAMBIT to hudView.findViewById<TextView>(R.id.hudPersonaGambit),
             PlayerPersona.HUMAN to hudView.findViewById<TextView>(R.id.hudPersonaHuman)
         )
         val eloRow = hudView.findViewById<LinearLayout>(R.id.hudEloRow)
@@ -423,6 +500,7 @@ class ChessOverlayService : Service() {
         val seekHudAcc = hudView.findViewById<SeekBar>(R.id.seekHudAcc)
         tvHudLiveAcc = hudView.findViewById(R.id.tvHudLiveAcc)
         val btnHudCopyFen = hudView.findViewById<TextView>(R.id.btnHudCopyFen)
+        val btnHudCopyPgn = hudView.findViewById<TextView>(R.id.btnHudCopyPgn)
 
         fun refreshAccUi() {
             accRow.visibility = if (stockfish.persona == PlayerPersona.MAX) View.GONE else View.VISIBLE
@@ -480,6 +558,25 @@ class ChessOverlayService : Service() {
             }
         }
 
+        btnHudCopyPgn.setOnClickListener {
+            val st = detector.currentBoardState()
+            if (st != null && st.moveHistory.isNotEmpty()) {
+                val opening = OpeningBook.detectOpeningName(st.initialFen, st.moveHistory)
+                val pgn = ChessRules.buildPgn(
+                    initialFen = st.initialFen,
+                    movesUci = st.moveHistory,
+                    whiteName = if (whiteOnBottom) "You (${stockfish.persona.label})" else "Opponent",
+                    blackName = if (!whiteOnBottom) "You (${stockfish.persona.label})" else "Opponent",
+                    opening = opening
+                )
+                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                cm.setPrimaryClip(ClipData.newPlainText("ChessVision PGN", pgn))
+                Toast.makeText(this, "PGN copied (${st.moveHistory.size} plies)!", Toast.LENGTH_SHORT).show()
+            } else {
+                Toast.makeText(this, "Play a few moves first", Toast.LENGTH_SHORT).show()
+            }
+        }
+
         for ((p, tv) in personaChips) {
             tv.setOnClickListener {
                 stockfish.persona = p
@@ -491,20 +588,34 @@ class ChessOverlayService : Service() {
         }
         refreshPersonaUi()
 
-        val prefs = getSharedPreferences(MainActivity.PREFS_NAME, Context.MODE_PRIVATE)
-        arrowOverlay.showAltArrow = prefs.getBoolean(KEY_SHOW_ALT, true)
-        arrowOverlay.showEvalBar = prefs.getBoolean(KEY_SHOW_BAR, true)
-
         val btnToggleAlt = hudView.findViewById<TextView>(R.id.btnHudToggleAlt)
         val btnToggleBar = hudView.findViewById<TextView>(R.id.btnHudToggleBar)
+        val btnToggleThreat = hudView.findViewById<TextView>(R.id.btnHudToggleThreat)
         val btnFlipSide = hudView.findViewById<TextView>(R.id.btnHudFlipSide)
+        val btnCoachMode = hudView.findViewById<TextView>(R.id.btnHudCoachMode)
+        val btnToggleBook = hudView.findViewById<TextView>(R.id.btnHudToggleBook)
+        val btnTogglePace = hudView.findViewById<TextView>(R.id.btnHudTogglePace)
+        val btnTogglePv = hudView.findViewById<TextView>(R.id.btnHudTogglePv)
+        val tvHudOpacity = hudView.findViewById<TextView>(R.id.tvHudOpacity)
+        val seekHudOpacity = hudView.findViewById<SeekBar>(R.id.seekHudOpacity)
+
+        fun styleChip(tv: TextView, active: Boolean) {
+            tv.setBackgroundResource(if (active) R.drawable.bg_chip_active else R.drawable.bg_chip)
+            tv.setTextColor(Color.parseColor(if (active) "#F8FAFC" else "#94A3B8"))
+        }
 
         fun refreshToggles() {
-            btnToggleAlt.text = if (arrowOverlay.showAltArrow) "Alt: ON" else "Alt: OFF"
-            btnToggleAlt.setBackgroundResource(if (arrowOverlay.showAltArrow) R.drawable.bg_chip_active else R.drawable.bg_chip)
-            btnToggleBar.text = if (arrowOverlay.showEvalBar) "Bar: ON" else "Bar: OFF"
-            btnToggleBar.setBackgroundResource(if (arrowOverlay.showEvalBar) R.drawable.bg_chip_active else R.drawable.bg_chip)
-            btnFlipSide.text = if (whiteOnBottom) "Side: W" else "Side: B"
+            styleChip(btnToggleAlt, arrowOverlay.showAltArrow)
+            styleChip(btnToggleBar, arrowOverlay.showEvalBar)
+            styleChip(btnToggleThreat, arrowOverlay.showThreatArrow)
+            btnFlipSide.text = if (whiteOnBottom) "Side:W" else "Side:B"
+            btnCoachMode.text = if (coachHintMode) "Hint" else "Auto"
+            styleChip(btnCoachMode, coachHintMode)
+            btnHudHint?.visibility = if (coachHintMode) View.VISIBLE else View.GONE
+            styleChip(btnToggleBook, stockfish.useOpeningBook)
+            styleChip(btnTogglePace, humanPacing)
+            styleChip(btnTogglePv, arrowOverlay.showPvBar)
+            tvHudOpacity.text = "Opacity: $overlayOpacityPct%"
         }
 
         btnToggleAlt.setOnClickListener {
@@ -517,20 +628,60 @@ class ChessOverlayService : Service() {
             prefs.edit().putBoolean(KEY_SHOW_BAR, arrowOverlay.showEvalBar).apply()
             refreshToggles()
         }
+        btnToggleThreat.setOnClickListener {
+            arrowOverlay.showThreatArrow = !arrowOverlay.showThreatArrow
+            if (!arrowOverlay.showThreatArrow) arrowOverlay.threatMoveUci = null
+            prefs.edit().putBoolean(KEY_SHOW_THREAT, arrowOverlay.showThreatArrow).apply()
+            refreshToggles()
+        }
         btnFlipSide.setOnClickListener {
             whiteOnBottom = !whiteOnBottom
             arrowOverlay.whiteOnBottom = whiteOnBottom
             refreshToggles()
             if (running) triggerForceRescan()
         }
+        btnCoachMode.setOnClickListener {
+            coachHintMode = !coachHintMode
+            hintRevealStage = if (coachHintMode) 0 else 2
+            prefs.edit().putBoolean(KEY_COACH_HINT, coachHintMode).apply()
+            refreshToggles()
+            lastShownResult?.let { applyDisplayForResult(it, lastShownState, lastShownSide) }
+        }
+        btnToggleBook.setOnClickListener {
+            stockfish.useOpeningBook = !stockfish.useOpeningBook
+            prefs.edit().putBoolean(KEY_USE_BOOK, stockfish.useOpeningBook).apply()
+            refreshToggles()
+        }
+        btnTogglePace.setOnClickListener {
+            humanPacing = !humanPacing
+            prefs.edit().putBoolean(KEY_HUMAN_PACING, humanPacing).apply()
+            refreshToggles()
+        }
+        btnTogglePv.setOnClickListener {
+            arrowOverlay.showPvBar = !arrowOverlay.showPvBar
+            prefs.edit().putBoolean(KEY_SHOW_PV, arrowOverlay.showPvBar).apply()
+            refreshToggles()
+        }
+
+        seekHudOpacity.max = 75
+        seekHudOpacity.progress = (overlayOpacityPct - 25).coerceIn(0, 75)
+        seekHudOpacity.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(s: SeekBar?, progress: Int, fromUser: Boolean) {
+                overlayOpacityPct = (25 + progress).coerceIn(25, 100)
+                arrowOverlay.alpha = overlayOpacityPct / 100f
+                tvHudOpacity.text = "Opacity: $overlayOpacityPct%"
+                if (fromUser) prefs.edit().putInt(KEY_OPACITY, overlayOpacityPct).apply()
+            }
+            override fun onStartTrackingTouch(s: SeekBar?) = Unit
+            override fun onStopTrackingTouch(s: SeekBar?) = Unit
+        })
         refreshToggles()
 
         btnRescan.setOnClickListener {
             if (running) {
-                // Re-enable full auto board finder on Rescan tap
                 manualBoardLocked = false
                 saveLockedBoxPref(false, boardRect)
-                stockfish.resetGameSession()
+                resetActiveGameRecording()
                 tvHudLiveAcc?.text = stockfish.governor.formatHudSummary()
                 triggerForceRescan()
                 startAutoLoop()
@@ -538,6 +689,107 @@ class ChessOverlayService : Service() {
         }
 
         btnClose.setOnClickListener { stopSelf() }
+    }
+
+    private fun resetActiveGameRecording() {
+        stockfish.resetGameSession()
+        activeGameId = UUID.randomUUID().toString()
+        activeGameStartMs = System.currentTimeMillis()
+        gameEvalsWhiteCp.clear()
+        gameMistakes.clear()
+        lastMyTurnState = null
+        lastMyTurnBestUci = null
+        lastMyTurnWhiteCp = null
+        lastEnemyWhiteCp = null
+        hintRevealStage = 0
+    }
+
+    private fun saveActiveGameToVault(state: BoardState) {
+        if (state.moveHistory.size < 2) return
+        val opening = OpeningBook.detectOpeningName(state.initialFen, state.moveHistory)
+        // Ensure evals array aligns with movesUci.size + 1
+        while (gameEvalsWhiteCp.size < state.moveHistory.size + 1) {
+            gameEvalsWhiteCp.add(null)
+        }
+        val evalSlice = gameEvalsWhiteCp.take(state.moveHistory.size + 1)
+        val avgAcc = if (stockfish.governor.moveCount > 0) stockfish.governor.runningAccuracy.toInt() else 0
+        val avgCpl = if (stockfish.governor.moveCount > 0) stockfish.governor.averageCpl.toInt() else 0
+
+        val game = SavedGame(
+            id = activeGameId,
+            timestampMs = activeGameStartMs,
+            initialFen = state.initialFen,
+            movesUci = state.moveHistory.toList(),
+            evalsWhiteCp = evalSlice,
+            whiteOnBottom = whiteOnBottom,
+            persona = stockfish.persona.label,
+            openingName = opening.ifBlank { "Custom Match" },
+            avgAccuracy = avgAcc,
+            avgCpl = avgCpl,
+            mistakes = gameMistakes.toList()
+        )
+        GameVault.upsertGame(this, game)
+    }
+
+    private fun recordEvalAtPly(plyCount: Int, whiteCp: Int) {
+        while (gameEvalsWhiteCp.size <= plyCount) {
+            gameEvalsWhiteCp.add(null)
+        }
+        gameEvalsWhiteCp[plyCount] = whiteCp
+    }
+
+    private fun applyDisplayForResult(result: EngineResult, state: BoardState?, side: Char) {
+        val sanBest = if (state != null) ChessRules.uciToSan(state, result.bestMove) else result.bestMove
+        val opening = if (state != null) OpeningBook.detectOpeningName(state.initialFen, state.moveHistory) else ""
+        val pvSan = if (state != null && result.pvMoves.size >= 2) {
+            ChessRules.pvToSanLine(state, result.pvMoves, 5)
+        } else ""
+        val pTag = if (result.isBookMove) "BOOK" else stockfish.persona.shortTag
+        val dTag = if (result.depth > 0) " d${result.depth}" else ""
+        val accTag = if (stockfish.persona != PlayerPersona.MAX && stockfish.governor.moveCount > 0) {
+            " ~${stockfish.governor.runningAccuracy.toInt()}%"
+        } else ""
+
+        arrowOverlay.threatMoveUci = null
+        arrowOverlay.whiteAdvantage = result.whiteAdvantageFraction(side)
+
+        if (coachHintMode && hintRevealStage == 0) {
+            arrowOverlay.bestMoveUci = null
+            arrowOverlay.secondMoveUci = null
+            arrowOverlay.hintOnlyOrigin = false
+            arrowOverlay.evalText = "Coach ready • ${result.formatEval()} (tap Hint)"
+            hudMiniEval?.text = result.formatEval()
+            btnHudHint?.text = "Hint"
+            arrowOverlay.pvInfoText = opening.ifBlank { null }
+            setDotColor("#10B981")
+        } else if (coachHintMode && hintRevealStage == 1) {
+            arrowOverlay.hintOnlyOrigin = true
+            arrowOverlay.bestMoveUci = result.bestMove
+            arrowOverlay.secondMoveUci = null
+            arrowOverlay.evalText = "Hint: move piece on ${result.bestMove.substring(0, 2)} (tap Hint for arrow)"
+            hudMiniEval?.text = "${result.bestMove.substring(0, 2)}?"
+            btnHudHint?.text = "Show"
+            arrowOverlay.pvInfoText = opening.ifBlank { null }
+            setDotColor("#34D399")
+        } else {
+            arrowOverlay.hintOnlyOrigin = false
+            arrowOverlay.bestMoveUci = result.bestMove
+            arrowOverlay.secondMoveUci = result.secondMove
+            arrowOverlay.evalText = "$pTag  $sanBest  ${result.formatEval()}$accTag$dTag"
+            hudMiniEval?.text = "$sanBest ${result.formatEval()}"
+            btnHudHint?.text = "Hide"
+            arrowOverlay.pvInfoText = buildPvBanner(opening, pvSan)
+            setDotColor("#EC4899")
+        }
+    }
+
+    private fun buildPvBanner(opening: String, pvSan: String): String? {
+        return when {
+            opening.isNotBlank() && pvSan.isNotBlank() -> "$opening  •  $pvSan"
+            pvSan.isNotBlank() -> pvSan
+            opening.isNotBlank() -> opening
+            else -> null
+        }
     }
 
     private fun saveEnginePrefs() {
@@ -570,9 +822,13 @@ class ChessOverlayService : Service() {
         idleBoardFingerprint = null
         idleSkipCount = 0
         lastShownResult = null
+        lastShownState = null
+        hintRevealStage = 0
         detector.resetTracking()
         arrowOverlay.bestMoveUci = null
         arrowOverlay.secondMoveUci = null
+        arrowOverlay.threatMoveUci = null
+        arrowOverlay.alertBannerText = null
         arrowOverlay.evalText = "Rescanning..."
         hudMiniEval?.text = "..."
         setDotColor("#F59E0B")
@@ -594,6 +850,8 @@ class ChessOverlayService : Service() {
             btnStart.setTextColor(Color.parseColor("#F87171"))
             arrowOverlay.bestMoveUci = null
             arrowOverlay.secondMoveUci = null
+            arrowOverlay.threatMoveUci = null
+            arrowOverlay.alertBannerText = null
             arrowOverlay.whiteAdvantage = null
             arrowOverlay.evalText = "Auto-finding board..."
             hudMiniEval?.text = "Scan"
@@ -602,6 +860,8 @@ class ChessOverlayService : Service() {
             idleBoardFingerprint = null
             idleSkipCount = 0
             lastShownResult = null
+            lastShownState = null
+            resetActiveGameRecording()
             detector.resetTracking()
             startAutoLoop()
         } else {
@@ -610,6 +870,8 @@ class ChessOverlayService : Service() {
             scanJob?.cancel()
             arrowOverlay.bestMoveUci = null
             arrowOverlay.secondMoveUci = null
+            arrowOverlay.threatMoveUci = null
+            arrowOverlay.alertBannerText = null
             arrowOverlay.evalText = "Paused"
             hudMiniEval?.text = "Idle"
             setDotColor("#64748B")
@@ -634,7 +896,6 @@ class ChessOverlayService : Service() {
 
             withContext(Dispatchers.Main) { updateOverlayOffsetOnMain() }
 
-            // Step 1: Use manually locked box if set, otherwise auto-detect board & side using fenshot
             var ready = false
             while (isActive && running && manualBoardLocked && !ready) {
                 val crop = captureBoardBitmap()
@@ -662,7 +923,7 @@ class ChessOverlayService : Service() {
                     arrowOverlay.whiteOnBottom = whiteOnBottom
                     arrowOverlay.evalText = if (whiteOnBottom) "White ready" else "Black ready"
                     hudView.findViewById<TextView>(R.id.btnHudFlipSide)?.text =
-                        if (whiteOnBottom) "Side: W" else "Side: B"
+                        if (whiteOnBottom) "Side:W" else "Side:B"
                     setDotColor("#10B981")
                 }
                 ready = true
@@ -701,7 +962,7 @@ class ChessOverlayService : Service() {
                                 arrowOverlay.whiteOnBottom = whiteOnBottom
                                 arrowOverlay.evalText = if (whiteOnBottom) "White ready" else "Black ready"
                                 hudView.findViewById<TextView>(R.id.btnHudFlipSide)?.text =
-                                    if (whiteOnBottom) "Side: W" else "Side: B"
+                                    if (whiteOnBottom) "Side:W" else "Side:B"
                                 setDotColor("#10B981")
                             }
                             ready = true
@@ -722,7 +983,6 @@ class ChessOverlayService : Service() {
                 if (!ready) delay(min(2000L, 450L + detectFailCount * 350L))
             }
 
-            // Step 2: Watch for real moves (ignoring piece-tap selection highlights & sleeping when static)
             var emptyCycles = 0
             while (isActive && running) {
                 val boardBmp = captureBoardBitmap()
@@ -736,6 +996,7 @@ class ChessOverlayService : Service() {
                         withContext(Dispatchers.Main) {
                             arrowOverlay.bestMoveUci = null
                             arrowOverlay.secondMoveUci = null
+                            arrowOverlay.threatMoveUci = null
                             arrowOverlay.evalText = diag
                             hudMiniEval?.text = "Blocked"
                             setDotColor("#EF4444")
@@ -754,7 +1015,7 @@ class ChessOverlayService : Service() {
                             val stillSame = detector.matchesLastPlacement(boardBmp, whiteOnBottom)
                             boardBmp.recycle()
                             if (stillSame) {
-                                delay(260L)
+                                delay(240L)
                                 continue
                             }
                             arrowBoardFingerprint = null
@@ -763,25 +1024,26 @@ class ChessOverlayService : Service() {
                             withContext(Dispatchers.Main) {
                                 arrowOverlay.bestMoveUci = null
                                 arrowOverlay.secondMoveUci = null
+                                arrowOverlay.threatMoveUci = null
+                                arrowOverlay.alertBannerText = null
                                 arrowOverlay.evalText = "Reading..."
                                 setDotColor("#F59E0B")
                             }
-                            delay(350L)
+                            delay(320L)
                         } else {
                             boardBmp.recycle()
-                            delay(260L)
+                            delay(240L)
                         }
                         continue
                     }
 
-                    // Skip expensive ONNX inference when waiting on enemy turn and board pixels are unchanged
                     val prevIdleFp = idleBoardFingerprint
                     if (prevIdleFp != null && (detector.lastDiag == "Same pos" || detector.lastDiag == "OK")) {
                         val idleChanged = countChangedSquares(fp, prevIdleFp, 10.0f)
                         if (idleChanged == 0 && idleSkipCount < 8) {
                             idleSkipCount++
                             boardBmp.recycle()
-                            delay(300L)
+                            delay(280L)
                             continue
                         }
                     }
@@ -792,43 +1054,168 @@ class ChessOverlayService : Service() {
                     if (pos != null) {
                         emptyCycles = 0
                         idleBoardFingerprint = fp
+                        val curState = detector.currentBoardState()
                         if (pos.isNewGame) {
-                            stockfish.resetGameSession()
+                            resetActiveGameRecording()
                             withContext(Dispatchers.Main) {
                                 tvHudLiveAcc?.text = stockfish.governor.formatHudSummary()
+                                arrowOverlay.alertBannerText = null
+                                arrowOverlay.pvInfoText = null
                             }
                         }
+
                         val mySide = if (whiteOnBottom) 'w' else 'b'
+                        val enemySide = if (whiteOnBottom) 'b' else 'w'
+
                         if (pos.sideToMove != mySide) {
+                            // Opponent's turn!
+                            // 1) Check if WE just played a move and evaluate for Mistake Trainer + Threat Vision
+                            val opening = if (curState != null) {
+                                OpeningBook.detectOpeningName(curState.initialFen, curState.moveHistory)
+                            } else ""
+
                             withContext(Dispatchers.Main) {
                                 arrowOverlay.bestMoveUci = null
                                 arrowOverlay.secondMoveUci = null
+                                arrowOverlay.hintOnlyOrigin = false
                                 arrowOverlay.evalText = "Enemy turn..."
                                 hudMiniEval?.text = "Wait"
+                                arrowOverlay.pvInfoText = opening.ifBlank { null }
                                 setDotColor("#64748B")
                             }
+
+                            // Quick objective threat scan (finds opponent's strongest threat + checks if our last move blundered!)
+                            if (arrowOverlay.showThreatArrow || lastMyTurnState != null) {
+                                val threatRes = stockfish.analyzeObjective(pos.uciPositionCmd, pos.fen, 200L)
+                                if (threatRes != null && curState != null) {
+                                    val nowWhiteCp = threatRes.scoreWhiteCp(enemySide)
+                                    recordEvalAtPly(curState.moveHistory.size, nowWhiteCp)
+                                    lastEnemyWhiteCp = nowWhiteCp
+
+                                    // Check if OUR just-played move dropped >= 135cp vs best move (Mistake Trainer!)
+                                    val prevSt = lastMyTurnState
+                                    val prevBest = lastMyTurnBestUci
+                                    val prevWCp = lastMyTurnWhiteCp
+                                    val playedUci = pos.lastMoves.lastOrNull()
+                                    var blunderWarn: String? = null
+                                    if (prevSt != null && prevBest != null && prevWCp != null && playedUci != null && playedUci != prevBest) {
+                                        val myBefore = if (mySide == 'w') prevWCp else -prevWCp
+                                        val myAfter = if (mySide == 'w') nowWhiteCp else -nowWhiteCp
+                                        val drop = myBefore - myAfter
+                                        if (drop >= 135) {
+                                            gameMistakes.add(
+                                                MistakeEntry(
+                                                    plyIndex = (curState.moveHistory.size - 1).coerceAtLeast(0),
+                                                    fenBefore = prevSt.toFen(),
+                                                    playedUci = playedUci,
+                                                    bestUci = prevBest,
+                                                    cplDrop = drop,
+                                                    evalBeforeCp = prevWCp,
+                                                    evalAfterCp = nowWhiteCp
+                                                )
+                                            )
+                                            val bestSan = ChessRules.uciToSan(prevSt, prevBest)
+                                            blunderWarn = "⚠ Missed $bestSan (-${String.format("%.1f", drop / 100.0)})"
+                                        }
+                                    }
+                                    saveActiveGameToVault(curState)
+
+                                    val threatSan = ChessRules.uciToSan(curState, threatRes.bestMove)
+                                    withContext(Dispatchers.Main) {
+                                        arrowOverlay.whiteAdvantage = threatRes.whiteAdvantageFraction(enemySide)
+                                        if (arrowOverlay.showThreatArrow) {
+                                            arrowOverlay.threatMoveUci = threatRes.bestMove
+                                            arrowOverlay.evalText = "Threat: $threatSan  ${threatRes.formatEval()}"
+                                            hudMiniEval?.text = "!$threatSan"
+                                            setDotColor("#EF4444")
+                                        }
+                                        if (blunderWarn != null) {
+                                            arrowOverlay.alertBannerText = blunderWarn
+                                        }
+                                    }
+                                    // Refresh idle fingerprint after threat arrow draws
+                                    delay(160L)
+                                    forceNextFrame = true
+                                    delay(70L)
+                                    captureBoardBitmap()?.let { afterThreat ->
+                                        idleBoardFingerprint = boardFingerprint(afterThreat)
+                                        afterThreat.recycle()
+                                    }
+                                }
+                            } else if (curState != null) {
+                                saveActiveGameToVault(curState)
+                            }
                         } else {
+                            // OUR TURN!
+                            hintRevealStage = if (coachHintMode) 0 else 2
                             withContext(Dispatchers.Main) {
+                                arrowOverlay.threatMoveUci = null
+                                arrowOverlay.alertBannerText = null
                                 arrowOverlay.evalText = "Thinking..."
                                 setDotColor("#F59E0B")
                             }
-                            val result = stockfish.analyze(pos.uciPositionCmd, pos.fen, thinkTimeMs)
+
+                            val startThinkMs = SystemClock.elapsedRealtime()
+                            val result = stockfish.analyze(
+                                positionCmd = pos.uciPositionCmd,
+                                fen = pos.fen,
+                                moveTimeMs = thinkTimeMs,
+                                boardState = curState,
+                                onProgress = if (!coachHintMode) { partial ->
+                                    serviceScope.launch(Dispatchers.Main) {
+                                        if (running && arrowOverlay.bestMoveUci != partial.bestMove) {
+                                            applyDisplayForResult(partial, curState, mySide)
+                                        }
+                                    }
+                                } else null
+                            )
+
+                            // Natural human pacing: book/recaptures quick, complex middlegames brief natural beat
+                            if (result != null && humanPacing && stockfish.persona != PlayerPersona.MAX && !coachHintMode) {
+                                val elapsed = SystemClock.elapsedRealtime() - startThinkMs
+                                val desiredMs = when {
+                                    result.isBookMove -> Random.nextLong(140L, 320L)
+                                    (curState?.moveHistory?.size ?: 0) < 8 -> Random.nextLong(220L, 460L)
+                                    else -> Random.nextLong(350L, 820L)
+                                }
+                                if (elapsed < desiredMs) {
+                                    delay((desiredMs - elapsed).coerceAtMost(650L))
+                                }
+                            }
+
+                            var oppBlunderBanner: String? = null
+                            if (result != null && curState != null) {
+                                val nowWhiteCp = result.scoreWhiteCp(mySide)
+                                recordEvalAtPly(curState.moveHistory.size, nowWhiteCp)
+
+                                // Detect opponent blunder! (eval swung >= +160cp in our favor)
+                                val prevEnemyW = lastEnemyWhiteCp
+                                if (prevEnemyW != null && !result.isBookMove) {
+                                    val myBefore = if (mySide == 'w') prevEnemyW else -prevEnemyW
+                                    val myAfter = if (mySide == 'w') nowWhiteCp else -nowWhiteCp
+                                    val gain = myAfter - myBefore
+                                    if (gain >= 165) {
+                                        val bestSan = ChessRules.uciToSan(curState, result.topEngineMove)
+                                        oppBlunderBanner = "⚡ Opp Blunder! Play $bestSan (+${String.format("%.1f", gain / 100.0)})"
+                                    }
+                                }
+
+                                lastMyTurnState = curState
+                                lastMyTurnBestUci = result.topEngineMove
+                                lastMyTurnWhiteCp = nowWhiteCp
+                                saveActiveGameToVault(curState)
+                            }
+
                             withContext(Dispatchers.Main) {
                                 if (result != null) {
                                     lastShownResult = result
+                                    lastShownState = curState
                                     lastShownSide = mySide
-                                    arrowOverlay.bestMoveUci = result.bestMove
-                                    arrowOverlay.secondMoveUci = result.secondMove
-                                    arrowOverlay.whiteAdvantage = result.whiteAdvantageFraction(mySide)
-                                    val dTag = if (result.depth > 0) "  d${result.depth}" else ""
-                                    val pTag = stockfish.persona.shortTag
-                                    val accTag = if (stockfish.persona != PlayerPersona.MAX && stockfish.governor.moveCount > 0) {
-                                        "  ~${stockfish.governor.runningAccuracy.toInt()}%"
-                                    } else ""
-                                    arrowOverlay.evalText = "$pTag  ${result.bestMove}  ${result.formatEval()}$accTag$dTag"
-                                    hudMiniEval?.text = "${result.bestMove} ${result.formatEval()}"
+                                    applyDisplayForResult(result, curState, mySide)
+                                    if (oppBlunderBanner != null) {
+                                        arrowOverlay.alertBannerText = oppBlunderBanner
+                                    }
                                     tvHudLiveAcc?.text = stockfish.governor.formatHudSummary()
-                                    setDotColor("#EC4899")
                                 } else {
                                     arrowOverlay.evalText = "Retrying..."
                                     setDotColor("#F59E0B")
@@ -837,9 +1224,9 @@ class ChessOverlayService : Service() {
                                 }
                             }
                             if (result != null) {
-                                delay(240L)
+                                delay(220L)
                                 forceNextFrame = true
-                                delay(80L)
+                                delay(75L)
                                 captureBoardBitmap()?.let { afterArrow ->
                                     arrowBoardFingerprint = boardFingerprint(afterArrow)
                                     afterArrow.recycle()
@@ -898,7 +1285,7 @@ class ChessOverlayService : Service() {
                 } else {
                     forceNextFrame = true
                 }
-                delay(220L)
+                delay(210L)
             }
         }
     }
