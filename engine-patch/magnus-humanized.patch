@@ -42,10 +42,10 @@ index 484fc4b..2b8e748 100644
            Tablebases::init(o);
 diff --git a/src/human.cpp b/src/human.cpp
 new file mode 100644
-index 0000000..84bdc07
+index 0000000..1e30744
 --- /dev/null
 +++ b/src/human.cpp
-@@ -0,0 +1,778 @@
+@@ -0,0 +1,784 @@
 +/*
 +  MagnusStockfish — Humanized Grandmaster Modifications for Stockfish
 +*/
@@ -442,7 +442,7 @@ index 0000000..84bdc07
 +            bonus += 4.5;
 +        if (advance > 0 && pt != KING)
 +            bonus += advance * 2.2;
-+        if (isCapture && type_of(pos.piece_on(to)) == QUEEN && topCp < 160)
++        if (isCapture && type_of(pos.piece_on(to)) == QUEEN && topCp < 160 && !pos.see_ge(m, 250))
 +            bonus -= 8.0;
 +        break;
 +    }
@@ -512,7 +512,7 @@ index 0000000..84bdc07
 +            bonus += 5.5;
 +        if (advance > 0 && pt != KING)
 +            bonus += advance * 2.8;
-+        if (isCapture && type_of(pos.piece_on(to)) == QUEEN && topCp < 180)
++        if (isCapture && type_of(pos.piece_on(to)) == QUEEN && topCp < 180 && !pos.see_ge(m, 250))
 +            bonus -= 9.5;
 +        break;
 +    }
@@ -657,6 +657,14 @@ index 0000000..84bdc07
 +    }
 +
 +    const Move topMove = rootMoves[0].pv[0];
++    // Stockfish-decided free-material guardrail:
++    // ONLY triggers when Stockfish's OWN #1 move is already a clean winning capture
++    // (so poisoned queens / tactical traps are still 100% decided by Stockfish!).
++    const bool sfCapturesFreeQueen =
++      rootPos.capture(topMove) && type_of(rootPos.piece_on(topMove.to_sq())) == QUEEN
++      && rootPos.see_ge(topMove, 250);
++    const bool sfWinsBigMaterial =
++      rootPos.capture(topMove) && rootPos.see_ge(topMove, 350);
 +    const bool isObviousRecapture =
 +      rootPos.capture(topMove) && rootPos.see_ge(topMove, 150) && (topCp - secondCp >= 150);
 +    const bool isOnlyMove = (secondWinDrop >= 22.0) && (topCp - secondCp >= 210);
@@ -700,20 +708,18 @@ index 0000000..84bdc07
 +    int    maxCpDrop      = cfg.marginCp;
 +    bool   isImperfectRoll = false;
 +
-+    if (isOnlyMove || isObviousRecapture)
++    if (sfCapturesFreeQueen || sfWinsBigMaterial)
 +    {
-+        // Humans reliably find forced recaptures / only-moves unless accuracy target is very low
-+        if (cfg.accuracy >= 72 || roll > 0.14)
-+        {
-+            desiredWinDrop = 0.0;
-+            maxCpDrop      = std::min(cfg.marginCp, 25);
-+        }
-+        else
-+        {
-+            desiredWinDrop  = baseTargetWinDrop * 0.65;
-+            maxCpDrop       = std::min(cfg.marginCp, 160);
-+            isImperfectRoll = true;
-+        }
++        // Stockfish itself chose a free Queen / Rook capture as #1 -> never skip free material!
++        // Still allows natural choice if two pieces can cleanly capture within 35cp.
++        desiredWinDrop = 0.0;
++        maxCpDrop      = std::min(cfg.marginCp, 35);
++    }
++    else if (isOnlyMove || isObviousRecapture)
++    {
++        // Humans reliably find forced recaptures / only-moves
++        desiredWinDrop = 0.0;
++        maxCpDrop      = std::min(cfg.marginCp, 30);
 +    }
 +    else if (roll < mistakeProb)
 +    {
@@ -924,7 +930,7 @@ index 8639ba6..ed81c22 100644
  
  
 diff --git a/src/search.cpp b/src/search.cpp
-index d439f45..327863f 100644
+index d439f45..e9bbe8b 100644
 --- a/src/search.cpp
 +++ b/src/search.cpp
 @@ -139,8 +139,6 @@ void update_correction_history(const Position& pos,
@@ -960,10 +966,10 @@ index d439f45..327863f 100644
 +                                          refreshTable);
 +
 +    // When playing with strength handicap or humanized style, enable MultiPV search
-+    // behind the scenes to retrieve a rich set of human-playable candidate moves.
++    // behind the scenes without starving tactical search depth on mobile CPUs.
 +    if (humanCfg.humanize_pick())
 +    {
-+        usize targetPv = humanCfg.accuracy <= 78 ? 16 : (humanCfg.accuracy <= 88 ? 12 : 8);
++        usize targetPv = humanCfg.accuracy <= 76 ? 10 : (humanCfg.accuracy <= 88 ? 8 : 6);
 +        multiPV        = std::max(multiPV, targetPv);
 +    }
 +    else if (skill.enabled() || humanCfg.enabled())

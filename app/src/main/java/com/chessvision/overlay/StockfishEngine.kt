@@ -99,6 +99,7 @@ class StockfishEngine(private val context: Context) {
 
     private var lastAppliedParams: DynamicHumanParams? = null
     private var lastAppliedMultiPv: Int = -1
+    private var searchInFlight: Boolean = false
 
     fun resetGameSession() {
         governor.resetGame()
@@ -199,9 +200,9 @@ class StockfishEngine(private val context: Context) {
         val desiredMultiPv = when {
             forceObjective -> 2
             params.styleName == "Off" || params.accuracy >= 100 -> 4
-            params.accuracy <= 78 -> 16
-            params.accuracy <= 88 -> 12
-            else -> 8
+            params.accuracy <= 76 -> 10
+            params.accuracy <= 88 -> 8
+            else -> 6
         }
 
         if (params != lastAppliedParams) {
@@ -231,7 +232,12 @@ class StockfishEngine(private val context: Context) {
         onProgress: ((EngineResult) -> Unit)?
     ): EngineResult? {
         return try {
-            sendCommand("stop")
+            // If a prior search didn't finish cleanly with bestmove, restart engine so no stale
+            // bestmove from an interrupted search can ever abort this new search prematurely!
+            if (searchInFlight) {
+                stopInternal()
+                if (!startUnlocked()) return null
+            }
             if (pendingNewGame && !forceObjective) {
                 sendCommand("ucinewgame")
                 pendingNewGame = false
@@ -240,13 +246,16 @@ class StockfishEngine(private val context: Context) {
             sendCommand("isready")
             if (!waitForToken("readyok", 1500)) return null
 
+            val effectiveTimeMs = if (forceObjective) moveTimeMs.coerceAtLeast(180L) else moveTimeMs.coerceAtLeast(350L)
             sendCommand(if (positionCmd.startsWith("position ")) positionCmd else "position fen $fen")
-            sendCommand("go movetime $moveTimeMs")
+            sendCommand("go movetime $effectiveTimeMs")
+            searchInFlight = true
 
             val pvMap = LinkedHashMap<Int, CandidateMove>()
             val r = reader ?: return null
-            val deadline = System.currentTimeMillis() + moveTimeMs + 3500L
-            var lastStreamDepth = 7
+            val searchStartMs = System.currentTimeMillis()
+            val deadline = searchStartMs + effectiveTimeMs + 3500L
+            var lastStreamDepth = 11
             var lastStreamTimeMs = 0L
 
             while (System.currentTimeMillis() < deadline) {
@@ -287,7 +296,7 @@ class StockfishEngine(private val context: Context) {
                                 mpv == 1 && depth > lastStreamDepth
                             ) {
                                 val now = System.currentTimeMillis()
-                                if (now - lastStreamTimeMs >= 110L) {
+                                if (now - searchStartMs >= 220L && now - lastStreamTimeMs >= 160L) {
                                     lastStreamDepth = depth
                                     lastStreamTimeMs = now
                                     val altUci = pvMap[2]?.uci?.takeIf { it != move }
@@ -309,6 +318,7 @@ class StockfishEngine(private val context: Context) {
                         }
                     }
                 } else if (line.startsWith("bestmove ")) {
+                    searchInFlight = false
                     val parts = line.split(" ")
                     val rawBest = parts.getOrNull(1) ?: return null
                     if (rawBest == "(none)" || rawBest.length < 4) return null
@@ -394,6 +404,7 @@ class StockfishEngine(private val context: Context) {
     }
 
     private fun stopInternal() {
+        searchInFlight = false
         runCatching { sendCommand("quit") }
         runCatching { process?.destroy() }
         process = null; writer = null; reader = null

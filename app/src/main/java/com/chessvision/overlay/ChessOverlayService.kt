@@ -1046,6 +1046,23 @@ class ChessOverlayService : Service() {
                             delay(280L)
                             continue
                         }
+                        // CRITICAL: If a red enemy Threat Arrow was painted over the board and the
+                        // board just changed, clear the Threat Arrow FIRST and wait for a clean
+                        // overlay-free frame so ONNX never misreads a hanging piece covered by the arrow!
+                        if (idleChanged >= 1 && arrowOverlay.threatMoveUci != null) {
+                            boardBmp.recycle()
+                            idleBoardFingerprint = null
+                            idleSkipCount = 0
+                            withContext(Dispatchers.Main) {
+                                arrowOverlay.threatMoveUci = null
+                                arrowOverlay.evalText = "Reading..."
+                                setDotColor("#F59E0B")
+                            }
+                            delay(180L)
+                            forceNextFrame = true
+                            delay(80L)
+                            continue
+                        }
                     }
                     idleSkipCount = 0
 
@@ -1156,30 +1173,33 @@ class ChessOverlayService : Service() {
                             }
 
                             val startThinkMs = SystemClock.elapsedRealtime()
+                            var progressUiJob: Job? = null
                             val result = stockfish.analyze(
                                 positionCmd = pos.uciPositionCmd,
                                 fen = pos.fen,
                                 moveTimeMs = thinkTimeMs,
                                 boardState = curState,
                                 onProgress = if (!coachHintMode) { partial ->
-                                    serviceScope.launch(Dispatchers.Main) {
+                                    progressUiJob?.cancel()
+                                    progressUiJob = serviceScope.launch(Dispatchers.Main) {
                                         if (running && arrowOverlay.bestMoveUci != partial.bestMove) {
                                             applyDisplayForResult(partial, curState, mySide)
                                         }
                                     }
                                 } else null
                             )
+                            progressUiJob?.cancel()
 
-                            // Natural human pacing: book/recaptures quick, complex middlegames brief natural beat
+                            // Natural human pacing: realistic beat on book & middlegame moves
                             if (result != null && humanPacing && stockfish.persona != PlayerPersona.MAX && !coachHintMode) {
                                 val elapsed = SystemClock.elapsedRealtime() - startThinkMs
                                 val desiredMs = when {
-                                    result.isBookMove -> Random.nextLong(140L, 320L)
-                                    (curState?.moveHistory?.size ?: 0) < 8 -> Random.nextLong(220L, 460L)
-                                    else -> Random.nextLong(350L, 820L)
+                                    result.isBookMove -> Random.nextLong(360L, 680L)
+                                    (curState?.moveHistory?.size ?: 0) < 8 -> Random.nextLong(380L, 700L)
+                                    else -> Random.nextLong(480L, 950L)
                                 }
                                 if (elapsed < desiredMs) {
-                                    delay((desiredMs - elapsed).coerceAtMost(650L))
+                                    delay((desiredMs - elapsed).coerceAtMost(750L))
                                 }
                             }
 

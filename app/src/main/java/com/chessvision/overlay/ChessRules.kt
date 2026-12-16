@@ -192,6 +192,8 @@ object ChessRules {
         var bestLL = Double.NEGATIVE_INFINITY
 
         for (m in moves) {
+            // Require the moving piece to have visibly left its origin square before repairing
+            if (observedGrid[m.fromR][m.fromC] == state.grid[m.fromR][m.fromC]) continue
             val next = applyMove(state, m)
             val mismatches = diffCount(next.grid, observedGrid)
             if (mismatches !in 1..2) continue
@@ -203,7 +205,7 @@ object ChessRules {
                     if (next.grid[r][c] != observedGrid[r][c]) {
                         val expectedIdx = pieceToClassIdx(next.grid[r][c])
                         val p = fenProbs[(r * 8 + c) * 13 + expectedIdx]
-                        if (p < 0.06f) {
+                        if (p < 0.12f) {
                             plausible = false
                             break
                         }
@@ -215,7 +217,7 @@ object ChessRules {
 
             val nextLL = gridLogLikelihood(next.grid, fenProbs)
             // Must beat "board didn't move" convincingly so a single-tile flicker never fakes a move
-            val minGain = if (mismatches == 1) 2.0 else 4.0
+            val minGain = if (mismatches == 1) 2.6 else 4.8
             if (nextLL > stayLL + minGain && nextLL > bestLL) {
                 bestLL = nextLL
                 bestMatch = TransitionMatch(next, listOf(m.uci), repairedTiles = mismatches)
