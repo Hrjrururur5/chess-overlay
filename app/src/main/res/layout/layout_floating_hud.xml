@@ -5,22 +5,22 @@
     android:layout_height="wrap_content"
     android:orientation="vertical">
 
-    <!-- Compact Draggable Top Pill -->
+    <!-- Modern Glassmorphic Draggable Floating Pill -->
     <LinearLayout
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:background="@drawable/bg_hud_pill"
-        android:elevation="10dp"
+        android:elevation="14dp"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingHorizontal="11dp"
-        android:paddingVertical="7dp">
+        android:paddingHorizontal="12dp"
+        android:paddingVertical="8dp">
 
         <View
             android:id="@+id/statusDot"
-            android:layout_width="8dp"
-            android:layout_height="8dp"
-            android:layout_marginEnd="6dp"
+            android:layout_width="9dp"
+            android:layout_height="9dp"
+            android:layout_marginEnd="7dp"
             android:background="@drawable/bg_status_dot" />
 
         <TextView
@@ -28,17 +28,34 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:paddingHorizontal="5dp"
-            android:paddingVertical="3dp"
+            android:paddingVertical="2dp"
             android:text="Start"
-            android:textColor="#10B981"
+            android:textColor="#34D399"
             android:textSize="13sp"
             android:textStyle="bold" />
 
         <View
             android:layout_width="1dp"
-            android:layout_height="14dp"
-            android:layout_marginHorizontal="4dp"
+            android:layout_height="15dp"
+            android:layout_marginHorizontal="5dp"
             android:background="#334155" />
+
+        <!-- Live Move Grade Mini-Pill (pops in with color: !!, ⚡, ★, ✓, ?!, ?, ??) -->
+        <TextView
+            android:id="@+id/tvHudGradeBadge"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="5dp"
+            android:background="@drawable/bg_hud_grade_pill"
+            android:gravity="center"
+            android:minWidth="22dp"
+            android:paddingHorizontal="6dp"
+            android:paddingVertical="2dp"
+            android:text="★"
+            android:textColor="#FFFFFF"
+            android:textSize="11sp"
+            android:textStyle="bold"
+            android:visibility="gone" />
 
         <TextView
             android:id="@+id/tvHudMiniEval"
@@ -46,14 +63,14 @@
             android:layout_height="wrap_content"
             android:paddingHorizontal="4dp"
             android:text="Idle"
-            android:textColor="#E2E8F0"
+            android:textColor="#F1F5F9"
             android:textSize="12sp"
             android:textStyle="bold" />
 
         <View
             android:layout_width="1dp"
-            android:layout_height="14dp"
-            android:layout_marginHorizontal="4dp"
+            android:layout_height="15dp"
+            android:layout_marginHorizontal="5dp"
             android:background="#334155" />
 
         <!-- Coach Hint Tap Button (visible in Hint Mode) -->
@@ -61,11 +78,13 @@
             android:id="@+id/btnHudHint"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:paddingHorizontal="5dp"
-            android:paddingVertical="2dp"
+            android:layout_marginEnd="2dp"
+            android:background="@drawable/bg_hud_chip"
+            android:paddingHorizontal="7dp"
+            android:paddingVertical="3dp"
             android:text="Hint"
             android:textColor="#34D399"
-            android:textSize="12sp"
+            android:textSize="11sp"
             android:textStyle="bold"
             android:visibility="gone" />
 
@@ -124,10 +143,10 @@
             android:textStyle="bold" />
     </LinearLayout>
 
-    <!-- Expandable Scrollable Command Drawer -->
+    <!-- Expandable Frosted Glass Command Drawer -->
     <ScrollView
         android:id="@+id/hudDrawerScroll"
-        android:layout_width="292dp"
+        android:layout_width="304dp"
         android:layout_height="wrap_content"
         android:layout_marginTop="8dp"
         android:visibility="gone">
@@ -137,201 +156,17 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:background="@drawable/bg_hud_drawer"
-            android:elevation="12dp"
+            android:elevation="16dp"
             android:orientation="vertical"
             android:padding="13dp">
 
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="PLAYER PERSONA (9 GM STYLES)"
-                android:textColor="#A78BFA"
-                android:textSize="10sp"
-                android:textStyle="bold" />
-
-            <!-- Row 1 -->
+            <!-- Section 1: Live Game Review Strip -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="7dp"
-                android:orientation="horizontal">
-
-                <TextView
-                    android:id="@+id/hudPersonaMax"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginEnd="5dp"
-                    android:layout_weight="1"
-                    android:background="@drawable/bg_chip"
-                    android:gravity="center"
-                    android:paddingVertical="6dp"
-                    android:text="SF Max"
-                    android:textColor="#94A3B8"
-                    android:textSize="11sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:id="@+id/hudPersonaMagnus"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginEnd="5dp"
-                    android:layout_weight="1"
-                    android:background="@drawable/bg_chip_active"
-                    android:gravity="center"
-                    android:paddingVertical="6dp"
-                    android:text="Magnus"
-                    android:textColor="#F8FAFC"
-                    android:textSize="11sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:id="@+id/hudPersonaFischer"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:background="@drawable/bg_chip"
-                    android:gravity="center"
-                    android:paddingVertical="6dp"
-                    android:text="Fischer"
-                    android:textColor="#94A3B8"
-                    android:textSize="11sp"
-                    android:textStyle="bold" />
-            </LinearLayout>
-
-            <!-- Row 2 -->
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="5dp"
-                android:orientation="horizontal">
-
-                <TextView
-                    android:id="@+id/hudPersonaKasparov"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginEnd="5dp"
-                    android:layout_weight="1"
-                    android:background="@drawable/bg_chip"
-                    android:gravity="center"
-                    android:paddingVertical="6dp"
-                    android:text="Kasparov"
-                    android:textColor="#94A3B8"
-                    android:textSize="11sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:id="@+id/hudPersonaKarpov"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginEnd="5dp"
-                    android:layout_weight="1"
-                    android:background="@drawable/bg_chip"
-                    android:gravity="center"
-                    android:paddingVertical="6dp"
-                    android:text="Karpov"
-                    android:textColor="#94A3B8"
-                    android:textSize="11sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:id="@+id/hudPersonaTal"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:background="@drawable/bg_chip"
-                    android:gravity="center"
-                    android:paddingVertical="6dp"
-                    android:text="Tal"
-                    android:textColor="#94A3B8"
-                    android:textSize="11sp"
-                    android:textStyle="bold" />
-            </LinearLayout>
-
-            <!-- Row 3 -->
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="5dp"
-                android:orientation="horizontal">
-
-                <TextView
-                    android:id="@+id/hudPersonaHikaru"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginEnd="5dp"
-                    android:layout_weight="1"
-                    android:background="@drawable/bg_chip"
-                    android:gravity="center"
-                    android:paddingVertical="6dp"
-                    android:text="Hikaru"
-                    android:textColor="#94A3B8"
-                    android:textSize="11sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:id="@+id/hudPersonaGambit"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginEnd="5dp"
-                    android:layout_weight="1"
-                    android:background="@drawable/bg_chip"
-                    android:gravity="center"
-                    android:paddingVertical="6dp"
-                    android:text="Gambit"
-                    android:textColor="#94A3B8"
-                    android:textSize="11sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:id="@+id/hudPersonaHuman"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:background="@drawable/bg_chip"
-                    android:gravity="center"
-                    android:paddingVertical="6dp"
-                    android:text="Human"
-                    android:textColor="#94A3B8"
-                    android:textSize="11sp"
-                    android:textStyle="bold" />
-            </LinearLayout>
-
-            <!-- Human Elo Slider -->
-            <LinearLayout
-                android:id="@+id/hudEloRow"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="9dp"
+                android:background="@drawable/bg_hud_section"
                 android:orientation="vertical"
-                android:visibility="gone">
-
-                <TextView
-                    android:id="@+id/tvHudElo"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="Human Elo: 1550"
-                    android:textColor="#F472B6"
-                    android:textSize="11sp"
-                    android:textStyle="bold" />
-
-                <SeekBar
-                    android:id="@+id/seekHudElo"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="3dp"
-                    android:max="15"
-                    android:progress="2"
-                    android:progressTint="#EC4899"
-                    android:thumbTint="#F472B6" />
-            </LinearLayout>
-
-            <!-- Target Accuracy + Live Game Acc -->
-            <LinearLayout
-                android:id="@+id/hudAccRow"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="10dp"
-                android:orientation="vertical">
+                android:padding="10dp">
 
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -343,35 +178,38 @@
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:text="TARGET ACCURACY"
+                        android:text="LIVE GAME REVIEW"
                         android:textColor="#34D399"
                         android:textSize="10sp"
                         android:textStyle="bold" />
 
                     <TextView
-                        android:id="@+id/tvHudTargetAcc"
+                        android:id="@+id/btnHudToggleReview"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="84%"
-                        android:textColor="#34D399"
-                        android:textSize="11sp"
+                        android:background="@drawable/bg_hud_chip_active"
+                        android:paddingHorizontal="8dp"
+                        android:paddingVertical="3dp"
+                        android:text="Review: ON"
+                        android:textColor="#F8FAFC"
+                        android:textSize="10sp"
                         android:textStyle="bold" />
                 </LinearLayout>
 
-                <SeekBar
-                    android:id="@+id/seekHudAcc"
+                <TextView
+                    android:id="@+id/tvHudReviewSummary"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="2dp"
-                    android:max="35"
-                    android:progress="19"
-                    android:progressTint="#10B981"
-                    android:thumbTint="#34D399" />
+                    android:layout_marginTop="5dp"
+                    android:text="Review: play a move..."
+                    android:textColor="#E2E8F0"
+                    android:textSize="11sp"
+                    android:textStyle="bold" />
 
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
+                    android:layout_marginTop="5dp"
                     android:gravity="center_vertical"
                     android:orientation="horizontal">
 
@@ -389,8 +227,8 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginEnd="5dp"
-                        android:background="@drawable/bg_chip"
-                        android:paddingHorizontal="7dp"
+                        android:background="@drawable/bg_hud_chip"
+                        android:paddingHorizontal="8dp"
                         android:paddingVertical="3dp"
                         android:text="FEN"
                         android:textColor="#CBD5E1"
@@ -401,8 +239,8 @@
                         android:id="@+id/btnHudCopyPgn"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:background="@drawable/bg_chip"
-                        android:paddingHorizontal="7dp"
+                        android:background="@drawable/bg_hud_chip"
+                        android:paddingHorizontal="8dp"
                         android:paddingVertical="3dp"
                         android:text="PGN"
                         android:textColor="#CBD5E1"
@@ -411,167 +249,413 @@
                 </LinearLayout>
             </LinearLayout>
 
-            <!-- TACTICAL & COACH CONTROLS -->
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="11dp"
-                android:text="HUD, COACH &amp; STEALTH"
-                android:textColor="#A78BFA"
-                android:textSize="10sp"
-                android:textStyle="bold" />
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
-                android:orientation="horizontal">
-
-                <TextView
-                    android:id="@+id/btnHudToggleAlt"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginEnd="4dp"
-                    android:layout_weight="1"
-                    android:background="@drawable/bg_chip_active"
-                    android:gravity="center"
-                    android:paddingVertical="6dp"
-                    android:text="Alt"
-                    android:textColor="#F8FAFC"
-                    android:textSize="10sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:id="@+id/btnHudToggleBar"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginEnd="4dp"
-                    android:layout_weight="1"
-                    android:background="@drawable/bg_chip_active"
-                    android:gravity="center"
-                    android:paddingVertical="6dp"
-                    android:text="Bar"
-                    android:textColor="#F8FAFC"
-                    android:textSize="10sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:id="@+id/btnHudToggleThreat"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginEnd="4dp"
-                    android:layout_weight="1"
-                    android:background="@drawable/bg_chip_active"
-                    android:gravity="center"
-                    android:paddingVertical="6dp"
-                    android:text="Threat"
-                    android:textColor="#F8FAFC"
-                    android:textSize="10sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:id="@+id/btnHudFlipSide"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:background="@drawable/bg_chip"
-                    android:gravity="center"
-                    android:paddingVertical="6dp"
-                    android:text="Side:W"
-                    android:textColor="#CBD5E1"
-                    android:textSize="10sp"
-                    android:textStyle="bold" />
-            </LinearLayout>
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="5dp"
-                android:orientation="horizontal">
-
-                <TextView
-                    android:id="@+id/btnHudCoachMode"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginEnd="4dp"
-                    android:layout_weight="1"
-                    android:background="@drawable/bg_chip"
-                    android:gravity="center"
-                    android:paddingVertical="6dp"
-                    android:text="Auto"
-                    android:textColor="#CBD5E1"
-                    android:textSize="10sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:id="@+id/btnHudToggleBook"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginEnd="4dp"
-                    android:layout_weight="1"
-                    android:background="@drawable/bg_chip_active"
-                    android:gravity="center"
-                    android:paddingVertical="6dp"
-                    android:text="Book"
-                    android:textColor="#F8FAFC"
-                    android:textSize="10sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:id="@+id/btnHudTogglePace"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginEnd="4dp"
-                    android:layout_weight="1"
-                    android:background="@drawable/bg_chip_active"
-                    android:gravity="center"
-                    android:paddingVertical="6dp"
-                    android:text="Pace"
-                    android:textColor="#F8FAFC"
-                    android:textSize="10sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:id="@+id/btnHudTogglePv"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:background="@drawable/bg_chip_active"
-                    android:gravity="center"
-                    android:paddingVertical="6dp"
-                    android:text="PV"
-                    android:textColor="#F8FAFC"
-                    android:textSize="10sp"
-                    android:textStyle="bold" />
-            </LinearLayout>
-
-            <!-- Opacity / Stealth Slider -->
+            <!-- Section 2: 9 GM Personas & Accuracy -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="9dp"
-                android:gravity="center_vertical"
-                android:orientation="horizontal">
+                android:background="@drawable/bg_hud_section"
+                android:orientation="vertical"
+                android:padding="10dp">
 
                 <TextView
-                    android:id="@+id/tvHudOpacity"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="Opacity: 100%"
-                    android:textColor="#94A3B8"
+                    android:text="GM PERSONA &amp; ACCURACY"
+                    android:textColor="#A78BFA"
                     android:textSize="10sp"
                     android:textStyle="bold" />
 
-                <SeekBar
-                    android:id="@+id/seekHudOpacity"
-                    android:layout_width="0dp"
+                <!-- Row 1 -->
+                <LinearLayout
+                    android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginStart="8dp"
-                    android:layout_weight="1"
-                    android:max="75"
-                    android:progress="75"
-                    android:progressTint="#A855F7"
-                    android:thumbTint="#C084FC" />
+                    android:layout_marginTop="7dp"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:id="@+id/hudPersonaMax"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="5dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/bg_hud_chip"
+                        android:gravity="center"
+                        android:paddingVertical="6dp"
+                        android:text="SF Max"
+                        android:textColor="#94A3B8"
+                        android:textSize="11sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/hudPersonaMagnus"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="5dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/bg_hud_chip_active"
+                        android:gravity="center"
+                        android:paddingVertical="6dp"
+                        android:text="Magnus"
+                        android:textColor="#F8FAFC"
+                        android:textSize="11sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/hudPersonaFischer"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:background="@drawable/bg_hud_chip"
+                        android:gravity="center"
+                        android:paddingVertical="6dp"
+                        android:text="Fischer"
+                        android:textColor="#94A3B8"
+                        android:textSize="11sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+
+                <!-- Row 2 -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="5dp"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:id="@+id/hudPersonaKasparov"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="5dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/bg_hud_chip"
+                        android:gravity="center"
+                        android:paddingVertical="6dp"
+                        android:text="Kasparov"
+                        android:textColor="#94A3B8"
+                        android:textSize="11sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/hudPersonaKarpov"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="5dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/bg_hud_chip"
+                        android:gravity="center"
+                        android:paddingVertical="6dp"
+                        android:text="Karpov"
+                        android:textColor="#94A3B8"
+                        android:textSize="11sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/hudPersonaTal"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:background="@drawable/bg_hud_chip"
+                        android:gravity="center"
+                        android:paddingVertical="6dp"
+                        android:text="Tal"
+                        android:textColor="#94A3B8"
+                        android:textSize="11sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+
+                <!-- Row 3 -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="5dp"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:id="@+id/hudPersonaHikaru"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="5dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/bg_hud_chip"
+                        android:gravity="center"
+                        android:paddingVertical="6dp"
+                        android:text="Hikaru"
+                        android:textColor="#94A3B8"
+                        android:textSize="11sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/hudPersonaGambit"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="5dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/bg_hud_chip"
+                        android:gravity="center"
+                        android:paddingVertical="6dp"
+                        android:text="Gambit"
+                        android:textColor="#94A3B8"
+                        android:textSize="11sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/hudPersonaHuman"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:background="@drawable/bg_hud_chip"
+                        android:gravity="center"
+                        android:paddingVertical="6dp"
+                        android:text="Human"
+                        android:textColor="#94A3B8"
+                        android:textSize="11sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+
+                <!-- Human Elo Slider -->
+                <LinearLayout
+                    android:id="@+id/hudEloRow"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:orientation="vertical"
+                    android:visibility="gone">
+
+                    <TextView
+                        android:id="@+id/tvHudElo"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Human Elo: 1550"
+                        android:textColor="#F472B6"
+                        android:textSize="11sp"
+                        android:textStyle="bold" />
+
+                    <SeekBar
+                        android:id="@+id/seekHudElo"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp"
+                        android:max="15"
+                        android:progress="2"
+                        android:progressTint="#EC4899"
+                        android:thumbTint="#F472B6" />
+                </LinearLayout>
+
+                <!-- Target Accuracy -->
+                <LinearLayout
+                    android:id="@+id/hudAccRow"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:orientation="vertical">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <TextView
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:text="Target Review Accuracy"
+                            android:textColor="#94A3B8"
+                            android:textSize="10sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/tvHudTargetAcc"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="84%"
+                            android:textColor="#34D399"
+                            android:textSize="11sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
+
+                    <SeekBar
+                        android:id="@+id/seekHudAcc"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp"
+                        android:max="35"
+                        android:progress="19"
+                        android:progressTint="#10B981"
+                        android:thumbTint="#34D399" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <!-- Section 3: Visuals, Coach & Stealth -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="9dp"
+                android:background="@drawable/bg_hud_section"
+                android:orientation="vertical"
+                android:padding="10dp">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="OVERLAY &amp; COACH CONTROLS"
+                    android:textColor="#A78BFA"
+                    android:textSize="10sp"
+                    android:textStyle="bold" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:id="@+id/btnHudToggleAlt"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="4dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/bg_hud_chip_active"
+                        android:gravity="center"
+                        android:paddingVertical="6dp"
+                        android:text="Alt"
+                        android:textColor="#F8FAFC"
+                        android:textSize="10sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/btnHudToggleBar"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="4dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/bg_hud_chip_active"
+                        android:gravity="center"
+                        android:paddingVertical="6dp"
+                        android:text="Bar"
+                        android:textColor="#F8FAFC"
+                        android:textSize="10sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/btnHudToggleThreat"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="4dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/bg_hud_chip_active"
+                        android:gravity="center"
+                        android:paddingVertical="6dp"
+                        android:text="Threat"
+                        android:textColor="#F8FAFC"
+                        android:textSize="10sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/btnHudFlipSide"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:background="@drawable/bg_hud_chip"
+                        android:gravity="center"
+                        android:paddingVertical="6dp"
+                        android:text="Side:W"
+                        android:textColor="#CBD5E1"
+                        android:textSize="10sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="5dp"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:id="@+id/btnHudCoachMode"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="4dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/bg_hud_chip"
+                        android:gravity="center"
+                        android:paddingVertical="6dp"
+                        android:text="Auto"
+                        android:textColor="#CBD5E1"
+                        android:textSize="10sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/btnHudToggleBook"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="4dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/bg_hud_chip_active"
+                        android:gravity="center"
+                        android:paddingVertical="6dp"
+                        android:text="Book"
+                        android:textColor="#F8FAFC"
+                        android:textSize="10sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/btnHudTogglePace"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="4dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/bg_hud_chip_active"
+                        android:gravity="center"
+                        android:paddingVertical="6dp"
+                        android:text="Pace"
+                        android:textColor="#F8FAFC"
+                        android:textSize="10sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/btnHudTogglePv"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:background="@drawable/bg_hud_chip_active"
+                        android:gravity="center"
+                        android:paddingVertical="6dp"
+                        android:text="PV"
+                        android:textColor="#F8FAFC"
+                        android:textSize="10sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+
+                <!-- Opacity / Stealth Slider -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:id="@+id/tvHudOpacity"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Opacity: 100%"
+                        android:textColor="#94A3B8"
+                        android:textSize="10sp"
+                        android:textStyle="bold" />
+
+                    <SeekBar
+                        android:id="@+id/seekHudOpacity"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="8dp"
+                        android:layout_weight="1"
+                        android:max="75"
+                        android:progress="75"
+                        android:progressTint="#A855F7"
+                        android:thumbTint="#C084FC" />
+                </LinearLayout>
             </LinearLayout>
         </LinearLayout>
     </ScrollView>

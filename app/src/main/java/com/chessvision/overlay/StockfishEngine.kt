@@ -50,6 +50,7 @@ data class EngineResult(
     val pvMoves: List<String> = listOf(bestMove),
     val topEngineMove: String = bestMove,
     val topEngineCp: Int? = evalCp,
+    val secondEngineCp: Int? = null,
     val isBookMove: Boolean = false
 ) {
     fun scoreWhiteCp(sideToMove: Char): Int {
@@ -58,6 +59,20 @@ data class EngineResult(
             evalCp != null -> evalCp
             else -> 0
         }
+        return if (sideToMove == 'w') raw else -raw
+    }
+
+    fun topWhiteCp(sideToMove: Char): Int {
+        val raw = topEngineCp ?: when {
+            mateIn != null -> if (mateIn > 0) 10000 - mateIn * 10 else -10000 - mateIn * 10
+            evalCp != null -> evalCp
+            else -> 0
+        }
+        return if (sideToMove == 'w') raw else -raw
+    }
+
+    fun secondWhiteCp(sideToMove: Char): Int? {
+        val raw = secondEngineCp ?: return null
         return if (sideToMove == 'w') raw else -raw
     }
 
@@ -330,6 +345,7 @@ class StockfishEngine(private val context: Context) {
                     }
 
                     val topCand = candidates.first()
+                    val secondCand = candidates.getOrNull(1)
                     val chosen = candidates.firstOrNull { it.uci == rawBest } ?: topCand
                     val alt = candidates.firstOrNull { it.uci != chosen.uci }?.uci
 
@@ -352,7 +368,8 @@ class StockfishEngine(private val context: Context) {
                         qualityTag = qualityTag,
                         pvMoves = chosen.pvMoves,
                         topEngineMove = topCand.uci,
-                        topEngineCp = topCand.evalCp
+                        topEngineCp = topCand.scoreCp(),
+                        secondEngineCp = secondCand?.scoreCp()
                     )
                 }
             }

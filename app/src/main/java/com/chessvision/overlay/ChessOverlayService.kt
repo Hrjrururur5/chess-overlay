@@ -60,6 +60,7 @@ class ChessOverlayService : Service() {
         private const val KEY_SHOW_BAR = "show_eval_bar"
         private const val KEY_SHOW_THREAT = "show_threat_arrow"
         private const val KEY_SHOW_PV = "show_pv_bar"
+        private const val KEY_SHOW_REVIEW = "show_live_review"
         private const val KEY_COACH_HINT = "coach_hint_mode"
         private const val KEY_USE_BOOK = "use_opening_book"
         private const val KEY_HUMAN_PACING = "human_pacing"
@@ -83,6 +84,8 @@ class ChessOverlayService : Service() {
     private lateinit var hudView: View
     private var statusDot: View? = null
     private var hudMiniEval: TextView? = null
+    private var tvHudGradeBadge: TextView? = null
+    private var tvHudReviewSummary: TextView? = null
     private var tvHudLiveAcc: TextView? = null
     private var btnHudHint: TextView? = null
 
@@ -126,7 +129,9 @@ class ChessOverlayService : Service() {
     private var lastShownState: BoardState? = null
     private var lastShownSide: Char = 'w'
 
-    // Live GameVault recording & blunder detection state
+    private val liveReviewer = LiveMoveReviewer()
+
+    // Live GameVault recording & blunder/review detection state
     private var activeGameId: String = UUID.randomUUID().toString()
     private var activeGameStartMs: Long = System.currentTimeMillis()
     private val gameEvalsWhiteCp = ArrayList<Int?>()
@@ -134,7 +139,12 @@ class ChessOverlayService : Service() {
     private var lastMyTurnState: BoardState? = null
     private var lastMyTurnBestUci: String? = null
     private var lastMyTurnWhiteCp: Int? = null
+    private var lastMyTurnSecondWhiteCp: Int? = null
+    private var lastMyTurnWasBook: Boolean = false
+    private var lastEnemyTurnState: BoardState? = null
+    private var lastEnemyBestUci: String? = null
     private var lastEnemyWhiteCp: Int? = null
+    private var lastEnemySecondWhiteCp: Int? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -298,6 +308,7 @@ class ChessOverlayService : Service() {
             this.showEvalBar = prefs.getBoolean(KEY_SHOW_BAR, true)
             this.showThreatArrow = prefs.getBoolean(KEY_SHOW_THREAT, true)
             this.showPvBar = prefs.getBoolean(KEY_SHOW_PV, true)
+            this.showLiveReview = prefs.getBoolean(KEY_SHOW_REVIEW, true)
             this.alpha = overlayOpacityPct / 100f
         }
         arrowParams = WindowManager.LayoutParams(
@@ -323,6 +334,8 @@ class ChessOverlayService : Service() {
         hudView = LayoutInflater.from(this).inflate(R.layout.layout_floating_hud, null)
         statusDot = hudView.findViewById(R.id.statusDot)
         hudMiniEval = hudView.findViewById(R.id.tvHudMiniEval)
+        tvHudGradeBadge = hudView.findViewById(R.id.tvHudGradeBadge)
+        tvHudReviewSummary = hudView.findViewById(R.id.tvHudReviewSummary)
         btnHudHint = hudView.findViewById(R.id.btnHudHint)
 
         val hudParams = WindowManager.LayoutParams(
@@ -512,7 +525,7 @@ class ChessOverlayService : Service() {
         fun refreshPersonaUi() {
             for ((p, tv) in personaChips) {
                 val active = (p == stockfish.persona)
-                tv.setBackgroundResource(if (active) R.drawable.bg_chip_active else R.drawable.bg_chip)
+                tv.setBackgroundResource(if (active) R.drawable.bg_hud_chip_active else R.drawable.bg_hud_chip)
                 tv.setTextColor(Color.parseColor(if (active) "#F8FAFC" else "#94A3B8"))
             }
             eloRow.visibility = if (stockfish.persona == PlayerPersona.HUMAN) View.VISIBLE else View.GONE
@@ -588,6 +601,7 @@ class ChessOverlayService : Service() {
         }
         refreshPersonaUi()
 
+        val btnToggleReview = hudView.findViewById<TextView>(R.id.btnHudToggleReview)
         val btnToggleAlt = hudView.findViewById<TextView>(R.id.btnHudToggleAlt)
         val btnToggleBar = hudView.findViewById<TextView>(R.id.btnHudToggleBar)
         val btnToggleThreat = hudView.findViewById<TextView>(R.id.btnHudToggleThreat)
@@ -600,11 +614,13 @@ class ChessOverlayService : Service() {
         val seekHudOpacity = hudView.findViewById<SeekBar>(R.id.seekHudOpacity)
 
         fun styleChip(tv: TextView, active: Boolean) {
-            tv.setBackgroundResource(if (active) R.drawable.bg_chip_active else R.drawable.bg_chip)
+            tv.setBackgroundResource(if (active) R.drawable.bg_hud_chip_active else R.drawable.bg_hud_chip)
             tv.setTextColor(Color.parseColor(if (active) "#F8FAFC" else "#94A3B8"))
         }
 
         fun refreshToggles() {
+            btnToggleReview.text = if (arrowOverlay.showLiveReview) "Review: ON" else "Review: OFF"
+            styleChip(btnToggleReview, arrowOverlay.showLiveReview)
             styleChip(btnToggleAlt, arrowOverlay.showAltArrow)
             styleChip(btnToggleBar, arrowOverlay.showEvalBar)
             styleChip(btnToggleThreat, arrowOverlay.showThreatArrow)
@@ -616,6 +632,16 @@ class ChessOverlayService : Service() {
             styleChip(btnTogglePace, humanPacing)
             styleChip(btnTogglePv, arrowOverlay.showPvBar)
             tvHudOpacity.text = "Opacity: $overlayOpacityPct%"
+        }
+
+        btnToggleReview.setOnClickListener {
+            arrowOverlay.showLiveReview = !arrowOverlay.showLiveReview
+            if (!arrowOverlay.showLiveReview) {
+                arrowOverlay.liveReview = null
+                tvHudGradeBadge?.visibility = View.GONE
+            }
+            prefs.edit().putBoolean(KEY_SHOW_REVIEW, arrowOverlay.showLiveReview).apply()
+            refreshToggles()
         }
 
         btnToggleAlt.setOnClickListener {
@@ -693,6 +719,7 @@ class ChessOverlayService : Service() {
 
     private fun resetActiveGameRecording() {
         stockfish.resetGameSession()
+        liveReviewer.reset()
         activeGameId = UUID.randomUUID().toString()
         activeGameStartMs = System.currentTimeMillis()
         gameEvalsWhiteCp.clear()
@@ -700,8 +727,40 @@ class ChessOverlayService : Service() {
         lastMyTurnState = null
         lastMyTurnBestUci = null
         lastMyTurnWhiteCp = null
+        lastMyTurnSecondWhiteCp = null
+        lastMyTurnWasBook = false
+        lastEnemyTurnState = null
+        lastEnemyBestUci = null
         lastEnemyWhiteCp = null
+        lastEnemySecondWhiteCp = null
         hintRevealStage = 0
+    }
+
+    private fun updateHudGradeBadge(review: LiveMoveReview?) {
+        if (review == null || !arrowOverlay.showLiveReview) {
+            tvHudGradeBadge?.visibility = View.GONE
+            return
+        }
+        tvHudGradeBadge?.apply {
+            visibility = View.VISIBLE
+            text = review.grade.badgeSymbol
+            val bg = background?.mutate()
+            if (bg is GradientDrawable) {
+                bg.setColor(Color.parseColor(review.grade.colorHex))
+                background = bg
+            }
+        }
+        tvHudReviewSummary?.text = liveReviewer.formatSummaryStrip()
+    }
+
+    private fun formatShortBarEval(res: EngineResult, side: Char): String {
+        val sign = if (side == 'w') 1 else -1
+        res.mateIn?.let { m ->
+            val wm = abs(m)
+            return "M$wm"
+        }
+        val cp = abs((res.evalCp ?: 0) * sign)
+        return String.format("%.1f", cp / 100.0)
     }
 
     private fun saveActiveGameToVault(state: BoardState) {
@@ -752,6 +811,7 @@ class ChessOverlayService : Service() {
 
         arrowOverlay.threatMoveUci = null
         arrowOverlay.whiteAdvantage = result.whiteAdvantageFraction(side)
+        arrowOverlay.evalBarLabel = formatShortBarEval(result, side)
 
         if (coachHintMode && hintRevealStage == 0) {
             arrowOverlay.bestMoveUci = null
@@ -828,7 +888,9 @@ class ChessOverlayService : Service() {
         arrowOverlay.bestMoveUci = null
         arrowOverlay.secondMoveUci = null
         arrowOverlay.threatMoveUci = null
+        arrowOverlay.liveReview = null
         arrowOverlay.alertBannerText = null
+        updateHudGradeBadge(null)
         arrowOverlay.evalText = "Rescanning..."
         hudMiniEval?.text = "..."
         setDotColor("#F59E0B")
@@ -1025,6 +1087,7 @@ class ChessOverlayService : Service() {
                                 arrowOverlay.bestMoveUci = null
                                 arrowOverlay.secondMoveUci = null
                                 arrowOverlay.threatMoveUci = null
+                                arrowOverlay.liveReview = null
                                 arrowOverlay.alertBannerText = null
                                 arrowOverlay.evalText = "Reading..."
                                 setDotColor("#F59E0B")
@@ -1046,15 +1109,16 @@ class ChessOverlayService : Service() {
                             delay(280L)
                             continue
                         }
-                        // CRITICAL: If a red enemy Threat Arrow was painted over the board and the
-                        // board just changed, clear the Threat Arrow FIRST and wait for a clean
-                        // overlay-free frame so ONNX never misreads a hanging piece covered by the arrow!
-                        if (idleChanged >= 1 && arrowOverlay.threatMoveUci != null) {
+                        // CRITICAL: If a red Threat Arrow or on-board Review Badge was painted over
+                        // the board and pixels just changed, clear them FIRST and grab a clean
+                        // overlay-free frame so ONNX never misreads a piece under the overlay!
+                        if (idleChanged >= 1 && (arrowOverlay.threatMoveUci != null || arrowOverlay.liveReview != null)) {
                             boardBmp.recycle()
                             idleBoardFingerprint = null
                             idleSkipCount = 0
                             withContext(Dispatchers.Main) {
                                 arrowOverlay.threatMoveUci = null
+                                arrowOverlay.liveReview = null
                                 arrowOverlay.evalText = "Reading..."
                                 setDotColor("#F59E0B")
                             }
@@ -1076,6 +1140,9 @@ class ChessOverlayService : Service() {
                             resetActiveGameRecording()
                             withContext(Dispatchers.Main) {
                                 tvHudLiveAcc?.text = stockfish.governor.formatHudSummary()
+                                tvHudReviewSummary?.text = liveReviewer.formatSummaryStrip()
+                                arrowOverlay.liveReview = null
+                                updateHudGradeBadge(null)
                                 arrowOverlay.alertBannerText = null
                                 arrowOverlay.pvInfoText = null
                             }
@@ -1101,38 +1168,52 @@ class ChessOverlayService : Service() {
                                 setDotColor("#64748B")
                             }
 
-                            // Quick objective threat scan (finds opponent's strongest threat + checks if our last move blundered!)
-                            if (arrowOverlay.showThreatArrow || lastMyTurnState != null) {
-                                val threatRes = stockfish.analyzeObjective(pos.uciPositionCmd, pos.fen, 200L)
+                            // Quick objective scan: Threat Vision + LIVE Game Review of OUR move!
+                            if (arrowOverlay.showThreatArrow || arrowOverlay.showLiveReview || lastMyTurnState != null) {
+                                val threatRes = stockfish.analyzeObjective(pos.uciPositionCmd, pos.fen, 220L)
                                 if (threatRes != null && curState != null) {
-                                    val nowWhiteCp = threatRes.scoreWhiteCp(enemySide)
+                                    val nowWhiteCp = threatRes.topWhiteCp(enemySide)
+                                    val nowSecondWhiteCp = threatRes.secondWhiteCp(enemySide)
                                     recordEvalAtPly(curState.moveHistory.size, nowWhiteCp)
+                                    lastEnemyTurnState = curState
+                                    lastEnemyBestUci = threatRes.bestMove
                                     lastEnemyWhiteCp = nowWhiteCp
+                                    lastEnemySecondWhiteCp = nowSecondWhiteCp
 
-                                    // Check if OUR just-played move dropped >= 135cp vs best move (Mistake Trainer!)
+                                    // Classify OUR just-played move (Brilliant / Great / Tricky / Best / Excellent / etc.!)
                                     val prevSt = lastMyTurnState
                                     val prevBest = lastMyTurnBestUci
                                     val prevWCp = lastMyTurnWhiteCp
+                                    val prevSecWCp = lastMyTurnSecondWhiteCp
                                     val playedUci = pos.lastMoves.lastOrNull()
-                                    var blunderWarn: String? = null
-                                    if (prevSt != null && prevBest != null && prevWCp != null && playedUci != null && playedUci != prevBest) {
-                                        val myBefore = if (mySide == 'w') prevWCp else -prevWCp
-                                        val myAfter = if (mySide == 'w') nowWhiteCp else -nowWhiteCp
-                                        val drop = myBefore - myAfter
-                                        if (drop >= 135) {
+                                    var myReview: LiveMoveReview? = null
+
+                                    if (prevSt != null && playedUci != null) {
+                                        myReview = liveReviewer.classifyMove(
+                                            stateBefore = prevSt,
+                                            stateAfter = curState,
+                                            playedUci = playedUci,
+                                            moverSide = mySide,
+                                            isMyMove = true,
+                                            prevBestUci = prevBest,
+                                            prevBestWhiteCp = prevWCp,
+                                            prevSecondWhiteCp = prevSecWCp,
+                                            afterBestWhiteCp = nowWhiteCp,
+                                            afterSecondWhiteCp = nowSecondWhiteCp,
+                                            isBookPosition = lastMyTurnWasBook
+                                        )
+                                        if (prevBest != null && prevWCp != null && playedUci != prevBest && myReview.cplDrop >= 135) {
                                             gameMistakes.add(
                                                 MistakeEntry(
                                                     plyIndex = (curState.moveHistory.size - 1).coerceAtLeast(0),
                                                     fenBefore = prevSt.toFen(),
                                                     playedUci = playedUci,
                                                     bestUci = prevBest,
-                                                    cplDrop = drop,
+                                                    cplDrop = myReview.cplDrop,
                                                     evalBeforeCp = prevWCp,
                                                     evalAfterCp = nowWhiteCp
                                                 )
                                             )
-                                            val bestSan = ChessRules.uciToSan(prevSt, prevBest)
-                                            blunderWarn = "⚠ Missed $bestSan (-${String.format("%.1f", drop / 100.0)})"
                                         }
                                     }
                                     saveActiveGameToVault(curState)
@@ -1140,20 +1221,22 @@ class ChessOverlayService : Service() {
                                     val threatSan = ChessRules.uciToSan(curState, threatRes.bestMove)
                                     withContext(Dispatchers.Main) {
                                         arrowOverlay.whiteAdvantage = threatRes.whiteAdvantageFraction(enemySide)
+                                        arrowOverlay.evalBarLabel = formatShortBarEval(threatRes, enemySide)
                                         if (arrowOverlay.showThreatArrow) {
                                             arrowOverlay.threatMoveUci = threatRes.bestMove
                                             arrowOverlay.evalText = "Threat: $threatSan  ${threatRes.formatEval()}"
                                             hudMiniEval?.text = "!$threatSan"
                                             setDotColor("#EF4444")
                                         }
-                                        if (blunderWarn != null) {
-                                            arrowOverlay.alertBannerText = blunderWarn
+                                        if (myReview != null && arrowOverlay.showLiveReview) {
+                                            arrowOverlay.liveReview = myReview
+                                            updateHudGradeBadge(myReview)
                                         }
                                     }
-                                    // Refresh idle fingerprint after threat arrow draws
-                                    delay(160L)
+                                    // Refresh idle fingerprint after threat arrow + review badge draw
+                                    delay(200L)
                                     forceNextFrame = true
-                                    delay(70L)
+                                    delay(80L)
                                     captureBoardBitmap()?.let { afterThreat ->
                                         idleBoardFingerprint = boardFingerprint(afterThreat)
                                         afterThreat.recycle()
@@ -1203,26 +1286,36 @@ class ChessOverlayService : Service() {
                                 }
                             }
 
-                            var oppBlunderBanner: String? = null
+                            var oppReview: LiveMoveReview? = null
                             if (result != null && curState != null) {
-                                val nowWhiteCp = result.scoreWhiteCp(mySide)
+                                val nowWhiteCp = result.topWhiteCp(mySide)
+                                val nowSecWhiteCp = result.secondWhiteCp(mySide)
                                 recordEvalAtPly(curState.moveHistory.size, nowWhiteCp)
 
-                                // Detect opponent blunder! (eval swung >= +160cp in our favor)
-                                val prevEnemyW = lastEnemyWhiteCp
-                                if (prevEnemyW != null && !result.isBookMove) {
-                                    val myBefore = if (mySide == 'w') prevEnemyW else -prevEnemyW
-                                    val myAfter = if (mySide == 'w') nowWhiteCp else -nowWhiteCp
-                                    val gain = myAfter - myBefore
-                                    if (gain >= 165) {
-                                        val bestSan = ChessRules.uciToSan(curState, result.topEngineMove)
-                                        oppBlunderBanner = "⚡ Opp Blunder! Play $bestSan (+${String.format("%.1f", gain / 100.0)})"
-                                    }
+                                // Live Game Review of OPPONENT'S move (spots Opp Blunder ??, Tricky ⚡, Brilliant !!, etc.)
+                                val prevEnemySt = lastEnemyTurnState
+                                val oppMoveUci = pos.lastMoves.lastOrNull()
+                                if (prevEnemySt != null && oppMoveUci != null && !result.isBookMove) {
+                                    oppReview = liveReviewer.classifyMove(
+                                        stateBefore = prevEnemySt,
+                                        stateAfter = curState,
+                                        playedUci = oppMoveUci,
+                                        moverSide = enemySide,
+                                        isMyMove = false,
+                                        prevBestUci = lastEnemyBestUci,
+                                        prevBestWhiteCp = lastEnemyWhiteCp,
+                                        prevSecondWhiteCp = lastEnemySecondWhiteCp,
+                                        afterBestWhiteCp = nowWhiteCp,
+                                        afterSecondWhiteCp = nowSecWhiteCp,
+                                        isBookPosition = false
+                                    )
                                 }
 
                                 lastMyTurnState = curState
                                 lastMyTurnBestUci = result.topEngineMove
                                 lastMyTurnWhiteCp = nowWhiteCp
+                                lastMyTurnSecondWhiteCp = nowSecWhiteCp
+                                lastMyTurnWasBook = result.isBookMove
                                 saveActiveGameToVault(curState)
                             }
 
@@ -1232,8 +1325,9 @@ class ChessOverlayService : Service() {
                                     lastShownState = curState
                                     lastShownSide = mySide
                                     applyDisplayForResult(result, curState, mySide)
-                                    if (oppBlunderBanner != null) {
-                                        arrowOverlay.alertBannerText = oppBlunderBanner
+                                    if (oppReview != null && arrowOverlay.showLiveReview) {
+                                        arrowOverlay.liveReview = oppReview
+                                        updateHudGradeBadge(oppReview)
                                     }
                                     tvHudLiveAcc?.text = stockfish.governor.formatHudSummary()
                                 } else {
