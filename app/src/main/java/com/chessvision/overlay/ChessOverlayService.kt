@@ -5,6 +5,8 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
@@ -47,6 +49,14 @@ class ChessOverlayService : Service() {
         const val EXTRA_THINK_TIME_MS = "think_time_ms"
         const val EXTRA_PERSONA = "persona"
         const val EXTRA_HUMAN_ELO = "human_elo"
+        const val EXTRA_TARGET_ACCURACY = "target_accuracy"
+        private const val KEY_SHOW_ALT = "show_alt_arrow"
+        private const val KEY_SHOW_BAR = "show_eval_bar"
+        private const val KEY_LOCKED_BOX = "locked_box"
+        private const val KEY_BOX_LEFT = "box_left"
+        private const val KEY_BOX_TOP = "box_top"
+        private const val KEY_BOX_RIGHT = "box_right"
+        private const val KEY_BOX_BOTTOM = "box_bottom"
         private const val CHANNEL_ID = "chess_overlay_channel"
         private const val NOTIF_ID = 1042
         private const val MIN_FRAME_INTERVAL_MS = 220L
@@ -60,6 +70,7 @@ class ChessOverlayService : Service() {
     private lateinit var hudView: View
     private var statusDot: View? = null
     private var hudMiniEval: TextView? = null
+    private var tvHudLiveAcc: TextView? = null
 
     private var mediaProjection: MediaProjection? = null
     private var virtualDisplay: VirtualDisplay? = null
@@ -113,14 +124,28 @@ class ChessOverlayService : Service() {
         val left = (screenW - boardSize) / 2f
         val top = (screenH - boardSize) / 2f
         boardRect = RectF(left, top, left + boardSize, top + boardSize)
+
+        val prefs = getSharedPreferences(MainActivity.PREFS_NAME, Context.MODE_PRIVATE)
+        if (prefs.getBoolean(KEY_LOCKED_BOX, false)) {
+            val l = prefs.getFloat(KEY_BOX_LEFT, left)
+            val t = prefs.getFloat(KEY_BOX_TOP, top)
+            val r = prefs.getFloat(KEY_BOX_RIGHT, left + boardSize)
+            val b = prefs.getFloat(KEY_BOX_BOTTOM, top + boardSize)
+            if (r - l >= 180f && b - t >= 180f) {
+                boardRect = RectF(l, t, r, b)
+                manualBoardLocked = true
+            }
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         startForegroundNotification()
         thinkTimeMs = intent?.getLongExtra(EXTRA_THINK_TIME_MS, 800L) ?: 800L
-        val personaName = intent?.getStringExtra(EXTRA_PERSONA) ?: PlayerPersona.MAX.name
-        stockfish.persona = runCatching { PlayerPersona.valueOf(personaName) }.getOrDefault(PlayerPersona.MAX)
-        stockfish.humanElo = intent?.getIntExtra(EXTRA_HUMAN_ELO, 1500) ?: 1500
+        val personaName = intent?.getStringExtra(EXTRA_PERSONA) ?: PlayerPersona.MAGNUS.name
+        stockfish.persona = runCatching { PlayerPersona.valueOf(personaName) }.getOrDefault(PlayerPersona.MAGNUS)
+        stockfish.humanElo = intent?.getIntExtra(EXTRA_HUMAN_ELO, 1550) ?: 1550
+        val defaultAcc = AccuracyGovernor.defaultAccuracyForPersona(stockfish.persona, stockfish.humanElo)
+        stockfish.targetAccuracy = (intent?.getIntExtra(EXTRA_TARGET_ACCURACY, defaultAcc) ?: defaultAcc).coerceIn(65, 100)
 
         val resultCode = intent?.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED) ?: Activity.RESULT_CANCELED
         val resultData: Intent? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -290,6 +315,7 @@ class ChessOverlayService : Service() {
                 arrowParams.flags = arrowParams.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
                 windowManager.updateViewLayout(arrowOverlay, arrowParams)
                 manualBoardLocked = true
+                saveLockedBoxPref(true, boardRect)
 
                 // Wait briefly so the pink alignment grid disappears before capturing & snapping
                 serviceScope.launch {
@@ -316,6 +342,7 @@ class ChessOverlayService : Service() {
                                 snapped.right - overlayOffsetX, snapped.bottom - overlayOffsetY
                             )
                             boardRect = overlayRect
+                            saveLockedBoxPref(true, overlayRect)
                             withContext(Dispatchers.Main) {
                                 arrowOverlay.boardRect = RectF(overlayRect)
                             }
@@ -391,6 +418,18 @@ class ChessOverlayService : Service() {
         val eloRow = hudView.findViewById<LinearLayout>(R.id.hudEloRow)
         val tvHudElo = hudView.findViewById<TextView>(R.id.tvHudElo)
         val seekHudElo = hudView.findViewById<SeekBar>(R.id.seekHudElo)
+        val accRow = hudView.findViewById<LinearLayout>(R.id.hudAccRow)
+        val tvHudTargetAcc = hudView.findViewById<TextView>(R.id.tvHudTargetAcc)
+        val seekHudAcc = hudView.findViewById<SeekBar>(R.id.seekHudAcc)
+        tvHudLiveAcc = hudView.findViewById(R.id.tvHudLiveAcc)
+        val btnHudCopyFen = hudView.findViewById<TextView>(R.id.btnHudCopyFen)
+
+        fun refreshAccUi() {
+            accRow.visibility = if (stockfish.persona == PlayerPersona.MAX) View.GONE else View.VISIBLE
+            seekHudAcc.progress = (stockfish.targetAccuracy - 65).coerceIn(0, 35)
+            tvHudTargetAcc.text = if (stockfish.targetAccuracy >= 100) "100% Max" else "${stockfish.targetAccuracy}%"
+            tvHudLiveAcc?.text = stockfish.governor.formatHudSummary()
+        }
 
         fun refreshPersonaUi() {
             for ((p, tv) in personaChips) {
@@ -400,6 +439,7 @@ class ChessOverlayService : Service() {
             }
             eloRow.visibility = if (stockfish.persona == PlayerPersona.HUMAN) View.VISIBLE else View.GONE
             tvHudElo.text = "Human Elo: ${stockfish.humanElo}"
+            refreshAccUi()
         }
 
         seekHudElo.max = 15
@@ -408,19 +448,52 @@ class ChessOverlayService : Service() {
             override fun onProgressChanged(s: SeekBar?, progress: Int, fromUser: Boolean) {
                 stockfish.humanElo = 1350 + progress * 100
                 tvHudElo.text = "Human Elo: ${stockfish.humanElo}"
+                if (fromUser && stockfish.persona == PlayerPersona.HUMAN) {
+                    stockfish.targetAccuracy = AccuracyGovernor.eloToSuggestedAccuracy(stockfish.humanElo)
+                    refreshAccUi()
+                    saveEnginePrefs()
+                }
             }
             override fun onStartTrackingTouch(s: SeekBar?) = Unit
             override fun onStopTrackingTouch(s: SeekBar?) = Unit
         })
 
+        seekHudAcc.max = 35
+        seekHudAcc.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(s: SeekBar?, progress: Int, fromUser: Boolean) {
+                stockfish.targetAccuracy = (65 + progress).coerceIn(65, 100)
+                tvHudTargetAcc.text = if (stockfish.targetAccuracy >= 100) "100% Max" else "${stockfish.targetAccuracy}%"
+                if (fromUser) saveEnginePrefs()
+            }
+            override fun onStartTrackingTouch(s: SeekBar?) = Unit
+            override fun onStopTrackingTouch(s: SeekBar?) = Unit
+        })
+
+        btnHudCopyFen.setOnClickListener {
+            val fen = detector.currentBoardState()?.toFen()
+            if (fen != null) {
+                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                cm.setPrimaryClip(ClipData.newPlainText("ChessVision FEN", fen))
+                Toast.makeText(this, "FEN copied!", Toast.LENGTH_SHORT).show()
+            } else {
+                Toast.makeText(this, "No board locked yet", Toast.LENGTH_SHORT).show()
+            }
+        }
+
         for ((p, tv) in personaChips) {
             tv.setOnClickListener {
                 stockfish.persona = p
+                stockfish.targetAccuracy = AccuracyGovernor.defaultAccuracyForPersona(p, stockfish.humanElo)
                 refreshPersonaUi()
+                saveEnginePrefs()
                 if (running) triggerForceRescan()
             }
         }
         refreshPersonaUi()
+
+        val prefs = getSharedPreferences(MainActivity.PREFS_NAME, Context.MODE_PRIVATE)
+        arrowOverlay.showAltArrow = prefs.getBoolean(KEY_SHOW_ALT, true)
+        arrowOverlay.showEvalBar = prefs.getBoolean(KEY_SHOW_BAR, true)
 
         val btnToggleAlt = hudView.findViewById<TextView>(R.id.btnHudToggleAlt)
         val btnToggleBar = hudView.findViewById<TextView>(R.id.btnHudToggleBar)
@@ -436,10 +509,12 @@ class ChessOverlayService : Service() {
 
         btnToggleAlt.setOnClickListener {
             arrowOverlay.showAltArrow = !arrowOverlay.showAltArrow
+            prefs.edit().putBoolean(KEY_SHOW_ALT, arrowOverlay.showAltArrow).apply()
             refreshToggles()
         }
         btnToggleBar.setOnClickListener {
             arrowOverlay.showEvalBar = !arrowOverlay.showEvalBar
+            prefs.edit().putBoolean(KEY_SHOW_BAR, arrowOverlay.showEvalBar).apply()
             refreshToggles()
         }
         btnFlipSide.setOnClickListener {
@@ -454,12 +529,33 @@ class ChessOverlayService : Service() {
             if (running) {
                 // Re-enable full auto board finder on Rescan tap
                 manualBoardLocked = false
+                saveLockedBoxPref(false, boardRect)
+                stockfish.resetGameSession()
+                tvHudLiveAcc?.text = stockfish.governor.formatHudSummary()
                 triggerForceRescan()
                 startAutoLoop()
             }
         }
 
         btnClose.setOnClickListener { stopSelf() }
+    }
+
+    private fun saveEnginePrefs() {
+        getSharedPreferences(MainActivity.PREFS_NAME, Context.MODE_PRIVATE).edit()
+            .putString(MainActivity.KEY_PERSONA, stockfish.persona.name)
+            .putInt(MainActivity.KEY_HUMAN_ELO, stockfish.humanElo)
+            .putInt(MainActivity.KEY_TARGET_ACC, stockfish.targetAccuracy)
+            .apply()
+    }
+
+    private fun saveLockedBoxPref(locked: Boolean, rect: RectF) {
+        getSharedPreferences(MainActivity.PREFS_NAME, Context.MODE_PRIVATE).edit()
+            .putBoolean(KEY_LOCKED_BOX, locked)
+            .putFloat(KEY_BOX_LEFT, rect.left)
+            .putFloat(KEY_BOX_TOP, rect.top)
+            .putFloat(KEY_BOX_RIGHT, rect.right)
+            .putFloat(KEY_BOX_BOTTOM, rect.bottom)
+            .apply()
     }
 
     private fun updateOverlayOffsetOnMain() {
@@ -696,6 +792,12 @@ class ChessOverlayService : Service() {
                     if (pos != null) {
                         emptyCycles = 0
                         idleBoardFingerprint = fp
+                        if (pos.isNewGame) {
+                            stockfish.resetGameSession()
+                            withContext(Dispatchers.Main) {
+                                tvHudLiveAcc?.text = stockfish.governor.formatHudSummary()
+                            }
+                        }
                         val mySide = if (whiteOnBottom) 'w' else 'b'
                         if (pos.sideToMove != mySide) {
                             withContext(Dispatchers.Main) {
@@ -710,7 +812,7 @@ class ChessOverlayService : Service() {
                                 arrowOverlay.evalText = "Thinking..."
                                 setDotColor("#F59E0B")
                             }
-                            val result = stockfish.analyze(pos.fen, thinkTimeMs)
+                            val result = stockfish.analyze(pos.uciPositionCmd, pos.fen, thinkTimeMs)
                             withContext(Dispatchers.Main) {
                                 if (result != null) {
                                     lastShownResult = result
@@ -720,8 +822,12 @@ class ChessOverlayService : Service() {
                                     arrowOverlay.whiteAdvantage = result.whiteAdvantageFraction(mySide)
                                     val dTag = if (result.depth > 0) "  d${result.depth}" else ""
                                     val pTag = stockfish.persona.shortTag
-                                    arrowOverlay.evalText = "$pTag  ${result.bestMove}  ${result.formatEval()}$dTag"
+                                    val accTag = if (stockfish.persona != PlayerPersona.MAX && stockfish.governor.moveCount > 0) {
+                                        "  ~${stockfish.governor.runningAccuracy.toInt()}%"
+                                    } else ""
+                                    arrowOverlay.evalText = "$pTag  ${result.bestMove}  ${result.formatEval()}$accTag$dTag"
                                     hudMiniEval?.text = "${result.bestMove} ${result.formatEval()}"
+                                    tvHudLiveAcc?.text = stockfish.governor.formatHudSummary()
                                     setDotColor("#EC4899")
                                 } else {
                                     arrowOverlay.evalText = "Retrying..."

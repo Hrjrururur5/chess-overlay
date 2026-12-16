@@ -20,7 +20,12 @@ import kotlin.math.sqrt
 
 data class DetectedPosition(
     val fen: String,
+    val uciPositionCmd: String,
     val sideToMove: Char,
+    val moveHistory: List<String> = emptyList(),
+    val lastMoves: List<String> = emptyList(),
+    val repairedTiles: Int = 0,
+    val isNewGame: Boolean = false,
     val unchanged: Boolean = false
 )
 
@@ -46,6 +51,7 @@ class BoardDetector {
         private const val MAX_LOW_CONF_TILES = 4
         private const val KING_PROMOTE_MIN_PROB = 0.12f
         private const val SETTLE_FRAMES = 2
+        private const val DESYNC_RESET_FRAMES = 5
 
         // scoriiu/fenshot detect.ts + recognize.ts constants
         private const val MAX_DETECT_DIM = 900
@@ -75,13 +81,22 @@ class BoardDetector {
         val plausible: Boolean
     )
 
+    private data class DecodedBoard(
+        val placement: String,
+        val grid: Array<CharArray>,
+        val fenProbs: FloatArray
+    )
+
     private var ortEnv: OrtEnvironment? = null
     private var ortSession: OrtSession? = null
 
     private var pendingPlacement: String? = null
     private var pendingFrames: Int = 0
+    private var desyncPlacement: String? = null
+    private var desyncFrames: Int = 0
     private var lastEmittedPlacement: String? = null
     private var lastObservedGrid: Array<CharArray>? = null
+    private var trackedState: BoardState? = null
 
     @Volatile
     var lastDiag: String = ""
@@ -124,10 +139,15 @@ class BoardDetector {
     fun resetTracking() {
         pendingPlacement = null
         pendingFrames = 0
+        desyncPlacement = null
+        desyncFrames = 0
         lastEmittedPlacement = null
         lastObservedGrid = null
+        trackedState = null
         lastDiag = ""
     }
+
+    fun currentBoardState(): BoardState? = trackedState
 
     /**
      * Infers board orientation (White on bottom vs Black on bottom) directly from ONNX piece
@@ -229,7 +249,14 @@ class BoardDetector {
     fun matchesLastPlacement(boardBitmap: Bitmap, whiteOnBottom: Boolean): Boolean {
         val last = lastEmittedPlacement ?: return false
         val decoded = decodeBoardBitmap(boardBitmap, whiteOnBottom, updateDiag = false) ?: return false
-        return decoded.first == last
+        if (decoded.placement == last) return true
+        val state = trackedState ?: return false
+        // Ignore single-square highlight/selection flicker that doesn't correspond to any legal move
+        val diffs = ChessRules.diffCount(state.grid, decoded.grid)
+        if (diffs <= 1 && ChessRules.matchTransition(state, decoded.grid, decoded.fenProbs) == null) {
+            return true
+        }
+        return false
     }
 
     /**
@@ -1048,54 +1075,145 @@ class BoardDetector {
             return null
         }
 
-        val (placement, grid) = decoded
-        if (placement == lastEmittedPlacement) {
+        val mySide = if (whiteOnBottom) 'w' else 'b'
+        val enemySide = if (whiteOnBottom) 'b' else 'w'
+        val state = trackedState
+
+        // Case 1: Initial board lock (start of tracking)
+        if (state == null) {
+            val placement = decoded.placement
+            if (placement == pendingPlacement) {
+                pendingFrames++
+            } else {
+                pendingPlacement = placement
+                pendingFrames = 1
+            }
+            if (pendingFrames < SETTLE_FRAMES) {
+                lastDiag = "Settling..."
+                return null
+            }
+
+            val initialSide = if (placement == START_PLACEMENT) 'w' else mySide
+            val initialState = ChessRules.createInitialState(decoded.grid, initialSide)
+            trackedState = initialState
+            lastEmittedPlacement = initialState.toPlacement()
+            lastObservedGrid = initialState.copyGrid()
             pendingPlacement = null
             pendingFrames = 0
+            desyncPlacement = null
+            desyncFrames = 0
+            lastDiag = "OK"
+
+            return DetectedPosition(
+                fen = initialState.toFen(),
+                uciPositionCmd = initialState.toUciPositionCommand(),
+                sideToMove = initialState.sideToMove,
+                moveHistory = initialState.moveHistory,
+                isNewGame = true
+            )
+        }
+
+        // Case 2: Exact same board as currently tracked position
+        if (decoded.placement == state.toPlacement()) {
+            pendingPlacement = null
+            pendingFrames = 0
+            desyncPlacement = null
+            desyncFrames = 0
             lastDiag = "Same pos"
             return null
         }
 
-        if (placement == pendingPlacement) {
-            pendingFrames++
-        } else {
-            pendingPlacement = placement
-            pendingFrames = 1
+        // Case 3: Try legal 1-ply / 2-ply chess move transition (with ONNX tile auto-repair!)
+        val match = ChessRules.matchTransition(state, decoded.grid, decoded.fenProbs)
+        if (match != null) {
+            desyncPlacement = null
+            desyncFrames = 0
+            val canonicalPlacement = match.nextState.toPlacement()
+            if (canonicalPlacement == pendingPlacement) {
+                pendingFrames++
+            } else {
+                pendingPlacement = canonicalPlacement
+                pendingFrames = 1
+            }
+
+            if (pendingFrames < SETTLE_FRAMES) {
+                lastDiag = "Settling..."
+                return null
+            }
+
+            trackedState = match.nextState
+            lastEmittedPlacement = canonicalPlacement
+            lastObservedGrid = match.nextState.copyGrid()
+            pendingPlacement = null
+            pendingFrames = 0
+            lastDiag = if (match.repairedTiles > 0) "OK (fix ${match.repairedTiles})" else "OK"
+
+            return DetectedPosition(
+                fen = match.nextState.toFen(),
+                uciPositionCmd = match.nextState.toUciPositionCommand(),
+                sideToMove = match.nextState.sideToMove,
+                moveHistory = match.nextState.moveHistory,
+                lastMoves = match.matchedMoves,
+                repairedTiles = match.repairedTiles,
+                isNewGame = false
+            )
         }
 
-        if (pendingFrames < SETTLE_FRAMES) {
-            lastDiag = "Settling..."
+        // Case 4: Board doesn't match a legal 1-2 ply move from trackedState.
+        // Could be: (a) new game reset, (b) piece mid-drag / glare glitch, or (c) takeback/puzzle jump.
+        val isResetToStart = (decoded.placement == START_PLACEMENT)
+        val diffSquares = ChessRules.diffCount(state.grid, decoded.grid)
+        val neededFrames = if (isResetToStart) SETTLE_FRAMES else DESYNC_RESET_FRAMES
+
+        if (decoded.placement == desyncPlacement) {
+            desyncFrames++
+        } else {
+            desyncPlacement = decoded.placement
+            desyncFrames = 1
+        }
+        pendingPlacement = null
+        pendingFrames = 0
+
+        if (desyncFrames < neededFrames) {
+            // Suppress transient 1-2 tile glare/hover glitches instead of emitting illegal moves!
+            lastDiag = if (diffSquares <= 2) "Same pos" else "Settling..."
             return null
         }
 
-        val mySide = if (whiteOnBottom) 'w' else 'b'
-        val enemySide = if (whiteOnBottom) 'b' else 'w'
-        val prevGrid = lastObservedGrid
-
-        val sideToMove: Char = if (prevGrid == null) {
-            if (placement == START_PLACEMENT && mySide == 'b') 'w' else mySide
+        // Re-anchor cleanly (new game, puzzle jump, or takeback)
+        val isNewGame = isResetToStart || diffSquares >= 6
+        val sideToMove: Char = if (isResetToStart) {
+            'w'
+        } else if (isNewGame) {
+            mySide
         } else {
-            val enemyAppeared = countEnemyAppeared(prevGrid, grid, mySide)
+            val prevGrid = lastObservedGrid ?: state.grid
+            val enemyAppeared = countEnemyAppeared(prevGrid, decoded.grid, mySide)
             if (enemyAppeared >= 1) mySide else enemySide
         }
 
-        val castling = computeCastling(grid)
-        val fen = "$placement $sideToMove $castling - 0 1"
+        val reanchored = ChessRules.createInitialState(decoded.grid, sideToMove)
+        trackedState = reanchored
+        lastEmittedPlacement = reanchored.toPlacement()
+        lastObservedGrid = reanchored.copyGrid()
+        desyncPlacement = null
+        desyncFrames = 0
+        lastDiag = if (isNewGame) "New game" else "Resynced"
 
-        lastEmittedPlacement = placement
-        lastObservedGrid = Array(8) { r -> grid[r].clone() }
-        pendingPlacement = null
-        pendingFrames = 0
-        lastDiag = "OK"
-
-        return DetectedPosition(fen = fen, sideToMove = sideToMove)
+        return DetectedPosition(
+            fen = reanchored.toFen(),
+            uciPositionCmd = reanchored.toUciPositionCommand(),
+            sideToMove = reanchored.sideToMove,
+            moveHistory = reanchored.moveHistory,
+            isNewGame = isNewGame
+        )
     }
 
     private fun decodeBoardBitmap(
         boardBitmap: Bitmap,
         whiteOnBottom: Boolean,
         updateDiag: Boolean
-    ): Pair<String, Array<CharArray>>? {
+    ): DecodedBoard? {
         val env = ortEnv ?: run {
             if (updateDiag) lastDiag = "No ONNX env"
             return null
@@ -1116,6 +1234,7 @@ class BoardDetector {
         val bestConf = Array(8) { FloatArray(8) }
         val whiteKingProb = Array(8) { FloatArray(8) }
         val blackKingProb = Array(8) { FloatArray(8) }
+        val fenProbs = FloatArray(64 * NUM_CLASSES)
 
         var lowConfTiles = 0
         var sumConf = 0f
@@ -1143,6 +1262,8 @@ class BoardDetector {
 
                 val fenRow = if (whiteOnBottom) 7 - rank else rank
                 val fenCol = if (whiteOnBottom) file else 7 - file
+
+                System.arraycopy(probs, base, fenProbs, (fenRow * 8 + fenCol) * NUM_CLASSES, NUM_CLASSES)
 
                 grid[fenRow][fenCol] = LABELS[topIdx]
                 secondBest[fenRow][fenCol] = LABELS[secIdx]
@@ -1172,7 +1293,7 @@ class BoardDetector {
             return null
         }
 
-        return Pair(gridToFenPlacement(grid), grid)
+        return DecodedBoard(gridToFenPlacement(grid), grid, fenProbs)
     }
 
     private fun promoteBestKing(grid: Array<CharArray>, kingProb: Array<FloatArray>, king: Char) {

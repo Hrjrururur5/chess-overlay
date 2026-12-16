@@ -10,9 +10,7 @@ import java.io.BufferedWriter
 import java.io.File
 import java.io.InputStreamReader
 import java.io.OutputStreamWriter
-import kotlin.math.abs
 import kotlin.math.exp
-import kotlin.random.Random
 
 enum class PlayerPersona(val label: String, val shortTag: String) {
     MAX("Stockfish Max", "MAX"),
@@ -41,7 +39,9 @@ data class EngineResult(
     val ponder: String?,
     val evalCp: Int?,
     val mateIn: Int?,
-    val depth: Int
+    val depth: Int,
+    val cpl: Int = 0,
+    val qualityTag: String = ""
 ) {
     fun formatEval(): String = when {
         mateIn != null -> if (mateIn > 0) "M$mateIn" else "-M${-mateIn}"
@@ -71,10 +71,20 @@ class StockfishEngine(private val context: Context) {
     private var reader: BufferedReader? = null
     private val mutex = Mutex()
 
-    @Volatile var persona: PlayerPersona = PlayerPersona.MAX
-    @Volatile var humanElo: Int = 1500
-    private var appliedPersona: PlayerPersona? = null
-    private var appliedElo: Int = 1500
+    @Volatile var persona: PlayerPersona = PlayerPersona.MAGNUS
+    @Volatile var humanElo: Int = 1550
+    @Volatile var targetAccuracy: Int = 86
+    @Volatile private var pendingNewGame: Boolean = false
+
+    val governor = AccuracyGovernor()
+
+    private var lastAppliedParams: DynamicHumanParams? = null
+    private var lastAppliedMultiPv: Int = -1
+
+    fun resetGameSession() {
+        governor.resetGame()
+        pendingNewGame = true
+    }
 
     suspend fun start(): Boolean = withContext(Dispatchers.IO) {
         mutex.withLock {
@@ -83,83 +93,72 @@ class StockfishEngine(private val context: Context) {
         }
     }
 
-    suspend fun analyze(fen: String, moveTimeMs: Long = 800L): EngineResult? =
-        withContext(Dispatchers.IO) {
-            mutex.withLock {
-                if (process?.isAlive != true && !startUnlocked()) return@withLock null
-                val firstTry = runSearchUnlocked(fen, moveTimeMs)
-                if (firstTry != null) return@withLock firstTry
+    suspend fun analyze(
+        positionCmd: String,
+        fen: String,
+        moveTimeMs: Long = 800L
+    ): EngineResult? = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            if (process?.isAlive != true && !startUnlocked()) return@withLock null
+            val firstTry = runSearchUnlocked(positionCmd, fen, moveTimeMs)
+            if (firstTry != null) return@withLock firstTry
 
-                stopInternal()
-                if (!startUnlocked()) return@withLock null
-                runSearchUnlocked(fen, moveTimeMs)
-            }
-        }
-
-    private fun syncStrengthOptionsUnlocked() {
-        val p = persona
-        val clampedElo = humanElo.coerceIn(1320, 3190)
-        if (p != appliedPersona || (p == PlayerPersona.HUMAN && clampedElo != appliedElo)) {
-            when (p) {
-                PlayerPersona.MAX -> {
-                    sendCommand("setoption name UCI_LimitStrength value false")
-                    sendCommand("setoption name Skill Level value 20")
-                    sendCommand("setoption name HumanStyle value Off")
-                    sendCommand("setoption name Contempt value 0")
-                    sendCommand("setoption name HumanMargin value 0")
-                    sendCommand("setoption name HumanRandomness value 0")
-                }
-                PlayerPersona.MAGNUS -> {
-                    sendCommand("setoption name UCI_LimitStrength value false")
-                    sendCommand("setoption name Skill Level value 20")
-                    sendCommand("setoption name HumanStyle value Magnus")
-                    sendCommand("setoption name Contempt value 24")
-                    sendCommand("setoption name HumanMargin value 20")
-                    sendCommand("setoption name HumanRandomness value 18")
-                }
-                PlayerPersona.TAL -> {
-                    sendCommand("setoption name UCI_LimitStrength value false")
-                    sendCommand("setoption name Skill Level value 20")
-                    sendCommand("setoption name HumanStyle value Tal")
-                    sendCommand("setoption name Contempt value 32")
-                    sendCommand("setoption name HumanMargin value 28")
-                    sendCommand("setoption name HumanRandomness value 22")
-                }
-                PlayerPersona.HIKARU -> {
-                    sendCommand("setoption name UCI_LimitStrength value false")
-                    sendCommand("setoption name Skill Level value 20")
-                    sendCommand("setoption name HumanStyle value Hikaru")
-                    sendCommand("setoption name Contempt value 20")
-                    sendCommand("setoption name HumanMargin value 24")
-                    sendCommand("setoption name HumanRandomness value 24")
-                }
-                PlayerPersona.HUMAN -> {
-                    sendCommand("setoption name UCI_LimitStrength value true")
-                    sendCommand("setoption name UCI_Elo value $clampedElo")
-                    sendCommand("setoption name HumanStyle value Human")
-                    sendCommand("setoption name Contempt value 12")
-                    sendCommand("setoption name HumanMargin value 26")
-                    sendCommand("setoption name HumanRandomness value 25")
-                }
-            }
-            appliedPersona = p
-            appliedElo = clampedElo
+            stopInternal()
+            if (!startUnlocked()) return@withLock null
+            runSearchUnlocked(positionCmd, fen, moveTimeMs)
         }
     }
 
-    private fun runSearchUnlocked(fen: String, moveTimeMs: Long): EngineResult? {
+    private fun syncDynamicOptionsUnlocked(): DynamicHumanParams {
+        val params = governor.computeParams(persona, targetAccuracy, humanElo)
+        val desiredMultiPv = when {
+            params.styleName == "Off" || params.accuracy >= 100 -> 4
+            params.accuracy <= 78 -> 16
+            params.accuracy <= 88 -> 12
+            else -> 8
+        }
+
+        if (params != lastAppliedParams) {
+            sendCommand("setoption name UCI_LimitStrength value false")
+            sendCommand("setoption name Skill Level value 20")
+            sendCommand("setoption name HumanStyle value ${params.styleName}")
+            sendCommand("setoption name Contempt value ${params.contempt}")
+            sendCommand("setoption name HumanAccuracy value ${params.accuracy}")
+            sendCommand("setoption name HumanImperfection value ${params.imperfection}")
+            sendCommand("setoption name HumanMargin value ${params.marginCp}")
+            sendCommand("setoption name HumanRandomness value ${params.randomness}")
+            lastAppliedParams = params
+        }
+
+        if (desiredMultiPv != lastAppliedMultiPv) {
+            sendCommand("setoption name MultiPV value $desiredMultiPv")
+            lastAppliedMultiPv = desiredMultiPv
+        }
+        return params
+    }
+
+    private fun runSearchUnlocked(
+        positionCmd: String,
+        fen: String,
+        moveTimeMs: Long
+    ): EngineResult? {
         return try {
             sendCommand("stop")
-            syncStrengthOptionsUnlocked()
+            if (pendingNewGame) {
+                sendCommand("ucinewgame")
+                pendingNewGame = false
+            }
+            val params = syncDynamicOptionsUnlocked()
             sendCommand("isready")
             if (!waitForToken("readyok", 1500)) return null
 
-            sendCommand("position fen $fen")
+            // Prefer full game history (enables real ply, en passant, castling & 3-fold repetition)
+            sendCommand(if (positionCmd.startsWith("position ")) positionCmd else "position fen $fen")
             sendCommand("go movetime $moveTimeMs")
 
             val pvMap = LinkedHashMap<Int, CandidateMove>()
             val r = reader ?: return null
-            val deadline = System.currentTimeMillis() + moveTimeMs + 3000L
+            val deadline = System.currentTimeMillis() + moveTimeMs + 3500L
 
             while (System.currentTimeMillis() < deadline) {
                 val line = r.readLine() ?: break
@@ -201,84 +200,33 @@ class StockfishEngine(private val context: Context) {
                         return EngineResult(rawBest, null, ponder, null, null, 0)
                     }
 
-                    // MagnusStockfish already runs native C++ HumanStyle move selection at root
-                    val chosen = candidates.firstOrNull { it.uci == rawBest }
-                        ?: selectMoveByPersona(candidates, fen)
+                    val topCand = candidates.first()
+                    val chosen = candidates.firstOrNull { it.uci == rawBest } ?: topCand
                     val alt = candidates.firstOrNull { it.uci != chosen.uci }?.uci
+
+                    val cpl = (topCand.scoreCp() - chosen.scoreCp()).coerceAtLeast(0)
+                    val qualityTag = if (params.styleName != "Off" && params.accuracy < 100) {
+                        governor.recordSuggestion(topCand.scoreCp(), chosen.scoreCp())
+                        governor.lastMoveQualityTag
+                    } else {
+                        "Best"
+                    }
+
                     return EngineResult(
                         bestMove = chosen.uci,
                         secondMove = alt,
                         ponder = ponder,
                         evalCp = chosen.evalCp,
                         mateIn = chosen.mateIn,
-                        depth = chosen.depth
+                        depth = chosen.depth,
+                        cpl = cpl,
+                        qualityTag = qualityTag
                     )
                 }
             }
             null
         } catch (_: Exception) {
             null
-        }
-    }
-
-    private fun selectMoveByPersona(candidates: List<CandidateMove>, fen: String): CandidateMove {
-        val top = candidates.first()
-        if (candidates.size == 1 || persona == PlayerPersona.MAX) return top
-        // Always play forced mates
-        if (top.mateIn != null && top.mateIn > 0) return top
-
-        val topScore = top.scoreCp()
-        val isWhite = fen.split(" ").getOrNull(1) != "b"
-
-        return when (persona) {
-            PlayerPersona.MAX -> top
-
-            PlayerPersona.TAL -> {
-                // Aggressive/tactical: prefer forward pushes & dynamic moves within 50cp of best
-                val pool = candidates.filter { topScore - it.scoreCp() <= 50 }
-                pool.maxByOrNull { cand ->
-                    val fromRank = cand.uci[1] - '1'
-                    val toRank = cand.uci[3] - '1'
-                    val advance = if (isWhite) (toRank - fromRank) else (fromRank - toRank)
-                    val centerBonus = if (cand.uci[2] in 'c'..'f' && cand.uci[3] in '3'..'6') 12 else 0
-                    val targetBonus = if (isWhite && toRank >= 5 || !isWhite && toRank <= 2) 18 else 0
-                    cand.scoreCp() + advance * 9 + centerBonus + targetBonus
-                } ?: top
-            }
-
-            PlayerPersona.MAGNUS -> {
-                // Universal/positional: tight 18cp tolerance, subtle central/solid preference
-                val pool = candidates.filter { topScore - it.scoreCp() <= 18 }
-                if (pool.size <= 1) top else pool[Random.nextInt(pool.size)]
-            }
-
-            PlayerPersona.HIKARU -> {
-                // Practical blitz: 28cp tolerance with quick varied practical choices
-                val pool = candidates.filter { topScore - it.scoreCp() <= 28 }
-                if (pool.size <= 1) top else pool[Random.nextInt(pool.size)]
-            }
-
-            PlayerPersona.HUMAN -> {
-                // Softmax temperature sampling scaled to humanElo (lower Elo = wider variety)
-                val temp = when {
-                    humanElo <= 1000 -> 140.0
-                    humanElo <= 1400 -> 90.0
-                    humanElo <= 1800 -> 55.0
-                    humanElo <= 2200 -> 30.0
-                    else -> 16.0
-                }
-                val weights = candidates.map { c ->
-                    val diff = (c.scoreCp() - topScore).coerceAtLeast(-250)
-                    exp(diff / temp)
-                }
-                val sum = weights.sum()
-                var r = Random.nextDouble() * sum
-                for (i in candidates.indices) {
-                    r -= weights[i]
-                    if (r <= 0.0) return candidates[i]
-                }
-                top
-            }
         }
     }
 
@@ -297,9 +245,9 @@ class StockfishEngine(private val context: Context) {
             sendCommand("setoption name Threads value 2")
             sendCommand("setoption name Hash value 64")
             sendCommand("setoption name Skill Level value 20")
-            sendCommand("setoption name MultiPV value 4")
-            appliedPersona = null
-            syncStrengthOptionsUnlocked()
+            lastAppliedParams = null
+            lastAppliedMultiPv = -1
+            syncDynamicOptionsUnlocked()
             sendCommand("isready")
             if (!waitForToken("readyok", 3000)) { stopInternal(); return false }
             true

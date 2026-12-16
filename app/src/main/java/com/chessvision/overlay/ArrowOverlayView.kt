@@ -202,9 +202,20 @@ class ArrowOverlayView(context: Context) : View(context) {
         strokeCap = Paint.Cap.BUTT
         strokeWidth = 26f
     }
+    private val promoBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(240, 236, 72, 153)
+        style = Paint.Style.FILL
+    }
+    private val promoTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE
+        textSize = 26f
+        isFakeBoldText = true
+        textAlign = Paint.Align.CENTER
+    }
     private val primaryFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        strokeCap = Paint.Cap.BUTT
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
         strokeWidth = 19f
     }
     private val primaryHeadFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -299,18 +310,35 @@ class ArrowOverlayView(context: Context) : View(context) {
 
         val move = bestMoveUci
         if (move != null && move.length >= 4) {
-            val from = uciSquareToScreenRect(move.substring(0, 2))
-            val to = uciSquareToScreenRect(move.substring(2, 4))
+            val fromSq = move.substring(0, 2)
+            val toSq = move.substring(2, 4)
+            val from = uciSquareToScreenRect(fromSq)
+            val to = uciSquareToScreenRect(toSq)
             if (from != null && to != null) {
                 canvas.drawRoundRect(from, 8f, 8f, fromSquarePaint)
                 drawTargetReticle(canvas, to.centerX(), to.centerY(), to.width() * 0.36f)
                 drawOriginRing(canvas, from.centerX(), from.centerY(), from.width() * 0.19f)
-                drawPrimaryGradientArrow(
-                    canvas,
-                    from.centerX(), from.centerY(),
-                    to.centerX(), to.centerY(),
-                    to.width() * 0.34f
-                )
+                val df = kotlin.math.abs((toSq[0] - fromSq[0]))
+                val dr = kotlin.math.abs((toSq[1] - fromSq[1]))
+                if ((df == 1 && dr == 2) || (df == 2 && dr == 1)) {
+                    drawKnightGradientArrow(
+                        canvas,
+                        from.centerX(), from.centerY(),
+                        to.centerX(), to.centerY(),
+                        df == 2,
+                        to.width() * 0.32f
+                    )
+                } else {
+                    drawPrimaryGradientArrow(
+                        canvas,
+                        from.centerX(), from.centerY(),
+                        to.centerX(), to.centerY(),
+                        to.width() * 0.34f
+                    )
+                }
+                if (move.length >= 5) {
+                    drawPromotionBadge(canvas, to, move[4].uppercaseChar())
+                }
             }
         }
 
@@ -404,6 +432,81 @@ class ArrowOverlayView(context: Context) : View(context) {
         }
         canvas.drawPath(head, primaryHeadFillPaint)
         canvas.drawPath(head, primaryHeadStrokePaint)
+    }
+
+    private fun drawKnightGradientArrow(
+        canvas: Canvas,
+        x1: Float,
+        y1: Float,
+        x2: Float,
+        y2: Float,
+        horizontalLong: Boolean,
+        stopShort: Float
+    ) {
+        // Elbow goes along the longer 2-square axis first, then turns 90 deg into destination
+        val elbowX = if (horizontalLong) x2 else x1
+        val elbowY = if (horizontalLong) y1 else y2
+
+        val angle2 = atan2((y2 - elbowY).toDouble(), (x2 - elbowX).toDouble())
+        val tipX = x2 - (stopShort * cos(angle2)).toFloat()
+        val tipY = y2 - (stopShort * sin(angle2)).toFloat()
+
+        val headLen = 36f
+        val headAngle = Math.toRadians(34.0)
+        val shaftEndX = tipX - (headLen * 0.65f * cos(angle2)).toFloat()
+        val shaftEndY = tipY - (headLen * 0.65f * sin(angle2)).toFloat()
+
+        primaryFillPaint.shader = LinearGradient(
+            x1, y1, tipX, tipY,
+            Color.argb(245, 249, 168, 212),
+            Color.argb(245, 168, 85, 247),
+            Shader.TileMode.CLAMP
+        )
+
+        val lPath = Path().apply {
+            moveTo(x1, y1)
+            if (arrowProgress < 0.65f) {
+                val t = (arrowProgress / 0.65f).coerceIn(0f, 1f)
+                lineTo(x1 + (elbowX - x1) * t, y1 + (elbowY - y1) * t)
+            } else {
+                val t = ((arrowProgress - 0.65f) / 0.35f).coerceIn(0f, 1f)
+                lineTo(elbowX, elbowY)
+                lineTo(elbowX + (shaftEndX - elbowX) * t, elbowY + (shaftEndY - elbowY) * t)
+            }
+        }
+
+        val prevJoin = primaryOutlinePaint.strokeJoin
+        val prevCap = primaryOutlinePaint.strokeCap
+        primaryOutlinePaint.strokeJoin = Paint.Join.ROUND
+        primaryOutlinePaint.strokeCap = Paint.Cap.ROUND
+        canvas.drawPath(lPath, primaryOutlinePaint)
+        canvas.drawPath(lPath, primaryFillPaint)
+        primaryOutlinePaint.strokeJoin = prevJoin
+        primaryOutlinePaint.strokeCap = prevCap
+
+        if (arrowProgress >= 0.72f) {
+            val head = Path().apply {
+                moveTo(tipX, tipY)
+                lineTo(tipX - (headLen * cos(angle2 - headAngle)).toFloat(), tipY - (headLen * sin(angle2 - headAngle)).toFloat())
+                lineTo(tipX - (headLen * cos(angle2 + headAngle)).toFloat(), tipY - (headLen * sin(angle2 + headAngle)).toFloat())
+                close()
+            }
+            canvas.drawPath(head, primaryHeadFillPaint)
+            canvas.drawPath(head, primaryHeadStrokePaint)
+        }
+    }
+
+    private fun drawPromotionBadge(canvas: Canvas, toRect: RectF, promoPiece: Char) {
+        val label = "=$promoPiece"
+        val badgeW = 52f
+        val badgeH = 34f
+        val cx = toRect.right - badgeW * 0.42f
+        val cy = toRect.top + badgeH * 0.48f
+        val pill = RectF(cx - badgeW / 2f, cy - badgeH / 2f, cx + badgeW / 2f, cy + badgeH / 2f)
+        canvas.drawRoundRect(pill, 17f, 17f, promoBgPaint)
+        val fm = promoTextPaint.fontMetrics
+        val baseline = pill.centerY() - (fm.ascent + fm.descent) / 2f
+        canvas.drawText(label, pill.centerX(), baseline, promoTextPaint)
     }
 
     private fun drawDashedAltArrow(canvas: Canvas, x1: Float, y1: Float, x2: Float, y2: Float) {
