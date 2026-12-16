@@ -74,7 +74,7 @@ class BotPlayActivity : AppCompatActivity() {
         tvBotName.text = "vs ${botPersona.label}$eloLabel"
 
         findViewById<TextView>(R.id.btnBotBack).setOnClickListener {
-            saveCurrentGame(needsReview = stateHistory.size >= 5, reason = if (gameOver) "Finished" else "Exited")
+            if (!gameOver && stateHistory.size >= 5) saveCurrentGame(needsReview = true, reason = "Exited")
             finish()
         }
         findViewById<TextView>(R.id.btnBotNewGame).setOnClickListener { startNewGame() }
@@ -274,7 +274,7 @@ class BotPlayActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
-        saveCurrentGame(needsReview = stateHistory.size >= 5, reason = if (gameOver) "Finished" else "Exited")
+        if (!gameOver && stateHistory.size >= 5) saveCurrentGame(needsReview = true, reason = "Exited")
         thinkJob?.cancel()
         scope.cancel()
         stockfish.stop()

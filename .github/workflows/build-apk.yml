@@ -1,4 +1,4 @@
-name: Build Debug APK
+name: Build Release APK
 on:
   push:
     branches: [ main ]
@@ -12,9 +12,9 @@ jobs:
         with:
           java-version: '17'
           distribution: 'temurin'
-      - name: Build MagnusStockfish (Humanized Stockfish ARM64)
+      - name: Build MagnusStockfish (ARM64, External NNUE <1MB)
         run: |
-          mkdir -p sf_build app/src/main/jniLibs/arm64-v8a
+          mkdir -p sf_build app/src/main/jniLibs/arm64-v8a app/src/main/assets/nnue
           BASE_SHA=$(cat engine-patch/stockfish-base-sha.txt)
           git init sf_build
           git -C sf_build remote add origin https://github.com/official-stockfish/Stockfish.git
@@ -23,9 +23,14 @@ jobs:
           git -C sf_build apply "$GITHUB_WORKSPACE/engine-patch/magnus-humanized.patch"
           NDK_DIR="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-$(ls -d /usr/local/lib/android/sdk/ndk/* 2>/dev/null | sort -V | tail -n 1)}}"
           export PATH="$NDK_DIR/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH"
-          make -C sf_build/src -j$(nproc) build ARCH=armv8 COMP=ndk
+          make -C sf_build/src -j$(nproc) build ARCH=armv8 COMP=ndk EXTRACXXFLAGS="-DNNUE_EMBEDDING_OFF -Os"
           llvm-strip sf_build/src/stockfish
           cp sf_build/src/stockfish app/src/main/jniLibs/arm64-v8a/libstockfish.so
+          # Bundle the ~3.5MB small NNUE offline + record the exact big NNUE filename for first-run download
+          cp sf_build/src/nn-*.nnue app/src/main/assets/nnue/ || true
+          BIG_NET=$(ls -S app/src/main/assets/nnue/nn-*.nnue | head -n 1)
+          basename "$BIG_NET" > app/src/main/assets/nnue/big_net_name.txt
+          rm -f "$BIG_NET"
           rm -rf sf_build
       - name: Download Fenshot ONNX Model
         run: |
@@ -35,9 +40,9 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - name: Build Debug APK
-        run: gradle assembleDebug
+      - name: Build Release APK
+        run: gradle assembleRelease
       - uses: actions/upload-artifact@v4
         with:
-          name: ChessVisionStockfishOverlay-debug
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: ChessVisionStockfishOverlay-v4.1-arm64
+          path: app/build/outputs/apk/release/app-release.apk

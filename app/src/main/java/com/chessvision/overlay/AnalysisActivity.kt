@@ -65,7 +65,7 @@ class AnalysisActivity : AppCompatActivity() {
     private var plyFollowUpPvs = HashMap<Int, List<String>>()
     private var plyBestUcis = HashMap<Int, String>()
     private var currentPly: Int = 0
-    private var reviewMoveTimeMs: Long = 160L
+    private var reviewMoveTimeMs: Long = 300L
 
     // Mistake Retry state
     private var trainerActive = false
@@ -152,9 +152,9 @@ class AnalysisActivity : AppCompatActivity() {
                 tv.setTextColor(Color.parseColor(if (on) "#FFFFFF" else "#C3C1BE"))
             }
         }
-        chipFast.setOnClickListener { selectDepth(90L, chipFast) }
-        chipStd.setOnClickListener { selectDepth(160L, chipStd) }
-        chipDeep.setOnClickListener { selectDepth(280L, chipDeep) }
+        chipFast.setOnClickListener { selectDepth(150L, chipFast) }
+        chipStd.setOnClickListener { selectDepth(300L, chipStd) }
+        chipDeep.setOnClickListener { selectDepth(600L, chipDeep) }
 
         btnToggleReport.setOnClickListener {
             val show = reviewSummaryCard.visibility != View.VISIBLE

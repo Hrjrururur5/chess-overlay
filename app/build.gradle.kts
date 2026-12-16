@@ -11,13 +11,18 @@ android {
         applicationId = "com.chessvision.overlay"
         minSdk = 26
         targetSdk = 35
-        versionCode = 7
-        versionName = "4.0"
+        versionCode = 8
+        versionName = "4.1"
+        ndk {
+            abiFilters += listOf("arm64-v8a")
+        }
     }
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            signingConfig = signingConfigs.getByName("debug")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

@@ -744,6 +744,8 @@
 
         <TextView
             android:id="@+id/navHome"
+                android:drawableTop="@drawable/ic_cc_pawn"
+                android:drawablePadding="2dp"
             android:layout_width="0dp"
             android:layout_height="match_parent"
             android:layout_weight="1"
@@ -755,6 +757,8 @@
 
         <TextView
             android:id="@+id/navBots"
+                android:drawableTop="@drawable/ic_cc_bot"
+                android:drawablePadding="2dp"
             android:layout_width="0dp"
             android:layout_height="match_parent"
             android:layout_weight="1"
@@ -766,6 +770,8 @@
 
         <TextView
             android:id="@+id/navPuzzles"
+                android:drawableTop="@drawable/ic_cc_puzzles"
+                android:drawablePadding="2dp"
             android:layout_width="0dp"
             android:layout_height="match_parent"
             android:layout_weight="1"
@@ -777,6 +783,8 @@
 
         <TextView
             android:id="@+id/navReview"
+                android:drawableTop="@drawable/ic_cc_learn"
+                android:drawablePadding="2dp"
             android:layout_width="0dp"
             android:layout_height="match_parent"
             android:layout_weight="1"
@@ -788,6 +796,8 @@
 
         <TextView
             android:id="@+id/navOverlay"
+                android:drawableTop="@drawable/ic_cc_watch"
+                android:drawablePadding="2dp"
             android:layout_width="0dp"
             android:layout_height="match_parent"
             android:layout_weight="1"

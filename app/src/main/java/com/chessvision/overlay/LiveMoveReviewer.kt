@@ -108,6 +108,7 @@ class LiveMoveReviewer {
 
         val sign = if (moverSide == 'w') 1 else -1
         val myBefore = (prevBestWhiteCp ?: afterBestWhiteCp) * sign
+        val missingBefore = (prevBestWhiteCp == null)
         val myAfter = afterBestWhiteCp * sign
         val cplDrop = (myBefore - myAfter).coerceAtLeast(0)
 
@@ -141,7 +142,7 @@ class LiveMoveReviewer {
             isTrueSacrifice -> MoveGrade.BRILLIANT
 
             // 3. Blunder (??)
-            cplDrop >= 230 || (winDrop >= 20.0 && cplDrop >= 150) -> MoveGrade.BLUNDER
+            cplDrop >= 220 || (winDrop >= 20.0 && cplDrop >= 120) || (myBefore >= 150 && myAfter <= -100) -> MoveGrade.BLUNDER
 
             // 4. Miss (✗)
             myBefore >= 240 && myAfter in -60..90 && cplDrop >= 170 -> MoveGrade.MISS
@@ -154,7 +155,7 @@ class LiveMoveReviewer {
             (isTopMove || cplDrop <= 16) && myPrevGapCp >= 200 && myBefore in -220..500 -> MoveGrade.GREAT
 
             // 7. Best (★)
-            isTopMove || cplDrop <= 15 -> MoveGrade.BEST
+            (isTopMove && cplDrop <= 25 && winDrop < 3.0) || cplDrop <= 15 -> MoveGrade.BEST
 
             // 8. Excellent
             cplDrop <= 38 && winDrop <= 4.0 -> MoveGrade.EXCELLENT

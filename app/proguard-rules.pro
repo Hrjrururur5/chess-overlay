@@ -1,1 +1,3 @@
--keep class com.chessvision.overlay.** { *; }
+-keep class ai.onnxruntime.** { *; }
+-dontwarn ai.onnxruntime.**
+-keepclassmembers class com.chessvision.overlay.** { *; }

@@ -39,7 +39,7 @@ class AccuracyGovernor {
 
         fun defaultAccuracyForPersona(persona: PlayerPersona, humanElo: Int): Int = when (persona) {
             PlayerPersona.MAX -> 100
-            PlayerPersona.MAGNUS -> 90
+            PlayerPersona.MAGNUS -> 94
             PlayerPersona.FISCHER -> 91
             PlayerPersona.KASPAROV -> 89
             PlayerPersona.KARPOV -> 90
@@ -93,7 +93,7 @@ class AccuracyGovernor {
         targetAccuracy: Int,
         humanElo: Int
     ): DynamicHumanParams {
-        if (persona == PlayerPersona.MAX || targetAccuracy >= 100) {
+        if (persona == PlayerPersona.MAX || targetAccuracy >= 98) {
             return DynamicHumanParams(
                 styleName = "Off",
                 accuracy = 100,
@@ -104,13 +104,22 @@ class AccuracyGovernor {
             )
         }
 
-        val target = targetAccuracy.coerceIn(62, 99)
-        val gap = 100 - target
+        val target = targetAccuracy.coerceIn(65, 97)
+        val gap = (100 - target).coerceAtLeast(0)
+
+        val maxMargin = when (persona) {
+            PlayerPersona.MAGNUS, PlayerPersona.KARPOV -> 55
+            PlayerPersona.FISCHER, PlayerPersona.KASPAROV -> 65
+            PlayerPersona.HIKARU, PlayerPersona.TAL -> 80
+            PlayerPersona.GAMBIT -> 110
+            PlayerPersona.HUMAN -> if (humanElo < 1500) 220 else 130
+            PlayerPersona.MAX -> 0
+        }
 
         var effAcc = target
-        var baseImp = (gap * 2.7).toInt().coerceIn(8, 82)
-        var baseMargin = (35 + gap * 10).coerceIn(40, 310)
-        var baseRand = (18 + gap * 2).coerceIn(18, 78)
+        var baseImp = (gap * 1.4).toInt().coerceIn(0, 45)
+        var baseMargin = (gap * 4.5).toInt().coerceIn(0, maxMargin)
+        var baseRand = (gap * 1.5).toInt().coerceIn(0, 40)
 
         val (styleName, contempt) = when (persona) {
             PlayerPersona.MAGNUS -> "Magnus" to 24
@@ -124,27 +133,21 @@ class AccuracyGovernor {
             PlayerPersona.MAX -> "Off" to 0
         }
 
-        if (moveAccuracies.size >= 2) {
-            val current = runningAccuracy
-            val error = current - target.toDouble()
-            val weight = min(1.0, moveAccuracies.size / 5.0)
-
-            if (error > 1.5) {
-                val accShift = (error * 1.45 * weight).toInt().coerceIn(1, 16)
-                effAcc = (effAcc - accShift).coerceIn(58, 97)
-                baseImp = (baseImp + (error * 3.8 * weight).toInt()).coerceIn(10, 92)
-                baseMargin = (baseMargin + (error * 11.0 * weight).toInt()).coerceIn(55, 330)
-                baseRand = (baseRand + (error * 2.2 * weight).toInt()).coerceIn(22, 85)
-            } else if (error < -1.5) {
-                val accShift = (-error * 1.35 * weight).toInt().coerceIn(1, 12)
-                effAcc = (effAcc + accShift).coerceIn(65, 97)
-                baseImp = (baseImp - (-error * 3.5 * weight).toInt()).coerceIn(4, 80)
-                baseMargin = (baseMargin - (-error * 8.0 * weight).toInt()).coerceIn(35, 280)
+        if (moveAccuracies.size >= 3) {
+            val error = runningAccuracy - target.toDouble()
+            if (error > 3.0) {
+                val gentle = ((error - 3.0) * 0.4).coerceAtMost(4.0)
+                effAcc = (target - gentle.toInt()).coerceAtLeast(target - 4)
+                baseImp = (baseImp + (gentle * 2.0).toInt()).coerceAtMost(50)
+                baseMargin = (baseMargin + (gentle * 4.0).toInt()).coerceAtMost(maxMargin)
+            } else if (error < -2.0) {
+                effAcc = (target + 4).coerceAtMost(98)
+                baseImp = (baseImp / 2).coerceAtLeast(0)
+                baseMargin = (baseMargin / 2).coerceAtLeast(0)
+                baseRand = (baseRand / 2).coerceAtLeast(0)
             }
-        }
-
-        if (persona == PlayerPersona.HUMAN && humanElo < 1500) {
-            baseMargin = (baseMargin + 25).coerceAtMost(330)
+        } else if (persona == PlayerPersona.HUMAN && humanElo < 1500) {
+            baseMargin = (baseMargin + 25).coerceAtMost(maxMargin)
         }
 
         return DynamicHumanParams(
