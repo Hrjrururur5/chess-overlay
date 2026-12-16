@@ -246,11 +246,70 @@ object CoachExplainer {
             }
         }
 
-        val wAcc = if (wAccs.isNotEmpty()) wAccs.average().roundToInt().coerceIn(0, 100) else 0
-        val bAcc = if (bAccs.isNotEmpty()) bAccs.average().roundToInt().coerceIn(0, 100) else 0
+        // Exact Chesskit accuracy.ts: sliding-window volatility weights + (weightedMean + harmonicMean)/2
+        val posWinPcts = evalsWhiteCp.map { cp ->
+            AccuracyGovernor.winProbPct((cp ?: 0).coerceIn(-1000, 1000))
+        }
+        val winSize = kotlin.math.ceil(posWinPcts.size / 10.0).toInt().coerceIn(2, 8)
+        val halfWin = (winSize + 1) / 2
+        val moveWeights = ArrayList<Double>(movesUci.size)
+        for (i in 1 until posWinPcts.size) {
+            val sIdx = i - halfWin
+            val eIdx = i + halfWin
+            val slice = when {
+                sIdx < 0 -> posWinPcts.subList(0, minOf(winSize, posWinPcts.size))
+                eIdx > posWinPcts.size -> posWinPcts.subList(maxOf(0, posWinPcts.size - winSize), posWinPcts.size)
+                else -> posWinPcts.subList(sIdx, eIdx)
+            }
+            val mean = slice.average()
+            val variance = slice.sumOf { (it - mean) * (it - mean) } / slice.size.coerceAtLeast(1)
+            moveWeights.add(kotlin.math.sqrt(variance).coerceIn(0.5, 12.0))
+        }
 
-        val wElo = estimateGameRating(wAcc, wCounts)
-        val bElo = estimateGameRating(bAcc, bCounts)
+        fun chesskitPlayerAccuracy(isWhite: Boolean): Int {
+            val accList = ArrayList<Double>()
+            val wtList = ArrayList<Double>()
+            for (i in movesUci.indices) {
+                val stB = states.getOrNull(i) ?: continue
+                if ((stB.sideToMove == 'w') != isWhite) continue
+                val cpB = evalsWhiteCp.getOrNull(i) ?: continue
+                val cpA = evalsWhiteCp.getOrNull(i + 1) ?: continue
+                val sign = if (isWhite) 1 else -1
+                accList.add(AccuracyGovernor.moveAccuracyPct(cpB * sign, cpA * sign))
+                wtList.add(moveWeights.getOrElse(i) { 1.0 })
+            }
+            if (accList.isEmpty()) return 0
+            val wSum = wtList.sum().coerceAtLeast(1e-6)
+            val weightedMean = accList.indices.sumOf { accList[it] * wtList[it] } / wSum
+            val harmonicMean = accList.size / accList.sumOf { 1.0 / maxOf(it, 10.0) }
+            return ((weightedMean + harmonicMean) / 2.0).roundToInt().coerceIn(0, 100)
+        }
+
+        fun chesskitEstimatedElo(isWhite: Boolean): Int {
+            var cplSum = 0.0
+            var count = 0
+            for (i in movesUci.indices) {
+                val stB = states.getOrNull(i) ?: continue
+                if ((stB.sideToMove == 'w') != isWhite) continue
+                val prevCp = (evalsWhiteCp.getOrNull(i) ?: continue).coerceIn(-1000, 1000)
+                val cp = (evalsWhiteCp.getOrNull(i + 1) ?: continue).coerceIn(-1000, 1000)
+                val loss = if (isWhite) {
+                    if (cp > prevCp) 0 else minOf(prevCp - cp, 1000)
+                } else {
+                    if (cp < prevCp) 0 else minOf(cp - prevCp, 1000)
+                }
+                cplSum += loss
+                count++
+            }
+            if (count == 0) return 0
+            val avgCpl = cplSum / count
+            return (3100.0 * kotlin.math.exp(-0.01 * avgCpl)).roundToInt().coerceIn(100, 3100)
+        }
+
+        val wAcc = chesskitPlayerAccuracy(true)
+        val bAcc = chesskitPlayerAccuracy(false)
+        val wElo = chesskitEstimatedElo(true)
+        val bElo = chesskitEstimatedElo(false)
 
         val phases = ArrayList<PhaseGrade>(3)
         if (openingAccs.isNotEmpty()) phases.add(makePhaseGrade("Opening", openingAccs.average().roundToInt()))

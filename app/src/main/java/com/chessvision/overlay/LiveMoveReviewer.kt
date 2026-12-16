@@ -125,48 +125,43 @@ class LiveMoveReviewer {
         } else 0
 
         val isTopMove = (prevBestUci != null && playedUci.equals(prevBestUci, ignoreCase = true))
+        val altWinAfter = if (prevSecondWhiteCp != null) {
+            AccuracyGovernor.winProbPct(prevSecondWhiteCp * sign)
+        } else null
 
-        // Strict true sacrifice check (NEVER fires on normal defended trades or early opening)
-        val isTrueSacrifice = stateBefore != null &&
-            stateAfter.moveHistory.size >= 8 &&
-            myBefore in -180..440 &&
-            myAfter >= 100 &&
-            (isTopMove || cplDrop <= 14) &&
+        val isLosingOrAltCompletelyWinning = (winAfter < 50.0) || (altWinAfter != null && altWinAfter > 97.0)
+
+        val isPieceSacrifice = stateBefore != null &&
+            stateAfter.moveHistory.size >= 4 &&
             isGenuineMaterialSacrifice(stateBefore, stateAfter, playedUci, moverSide)
 
+        // Chesskit Splendid (Brilliant): winDrop <= 2%, piece sacrifice, not losing & alt not >97% winning
+        val isChesskitBrilliant = altWinAfter != null &&
+            winDrop <= 2.0 &&
+            isPieceSacrifice &&
+            !isLosingOrAltCompletelyWinning
+
+        // Chesskit Perfect (Great): winDrop <= 2%, not losing/alt>97%, and (outcome flip OR >10% win% gap over 2nd best)
+        val outcomeFlipped = (winBefore < 50.0 && winAfter > 50.0 && (winAfter - winBefore) > 10.0)
+        val onlyGoodMove = altWinAfter != null && (winAfter - altWinAfter) > 10.0
+        val isChesskitGreat = altWinAfter != null &&
+            winDrop <= 2.0 &&
+            !isLosingOrAltCompletelyWinning &&
+            (outcomeFlipped || onlyGoodMove)
+
         val grade: MoveGrade = when {
-            // 1. Book move in opening theory
             isBookPosition && winDrop <= 5.0 && stateAfter.moveHistory.size <= 12 -> MoveGrade.BOOK
-
-            // 2. Missing previous eval: never fake BEST
             missingBefore -> MoveGrade.GOOD
-
-            // 3. Brilliant (!!): genuine material sacrifice that keeps win% intact
-            isTrueSacrifice && winDrop <= 2.0 && winBefore < 90.0 && winAfter >= 48.0 -> MoveGrade.BRILLIANT
-
-            // 4. Miss (✗): had a winning advantage and let it slip back to roughly equal
+            isChesskitBrilliant -> MoveGrade.BRILLIANT
+            isChesskitGreat -> MoveGrade.GREAT
+            winDrop > 20.0 -> MoveGrade.BLUNDER
             winBefore >= 72.0 && winDrop >= 15.0 && winAfter in 38.0..68.0 -> MoveGrade.MISS
-
-            // 5. Blunder (??): Chesskit >20% expected-points loss (or throws winning game into loss)
-            winDrop >= 20.0 || (myBefore >= 150 && myAfter <= -120 && winDrop >= 15.0) -> MoveGrade.BLUNDER
-
-            // 6. Great (!): only good move (large gap to 2nd-best move) in a non-decided position
-            (isTopMove || winDrop <= 1.2) && myPrevGapCp >= 160 && winBefore in 20.0..92.0 -> MoveGrade.GREAT
-
-            // 7. Best (★): top engine move or <= 0.5% win drop
-            (isTopMove && winDrop <= 1.5) || winDrop <= 0.5 || cplDrop <= 8 -> MoveGrade.BEST
-
-            // 8. Excellent: <= 2.5% expected-points loss
-            winDrop <= 2.5 -> MoveGrade.EXCELLENT
-
-            // 9. Good: <= 5.0% expected-points loss
+            isTopMove && winDrop <= 5.0 -> MoveGrade.BEST
+            winDrop <= 2.0 -> MoveGrade.EXCELLENT
             winDrop <= 5.0 -> MoveGrade.GOOD
-
-            // 10. Inaccuracy (?!): <= 10.0% expected-points loss
             winDrop <= 10.0 -> MoveGrade.INACCURACY
-
-            // 11. Mistake (?): 10.0% - 20.0% expected-points loss
-            else -> MoveGrade.MISTAKE
+            winDrop <= 20.0 -> MoveGrade.MISTAKE
+            else -> MoveGrade.BLUNDER
         }
 
         val whoPrefix = if (isMyMove) "" else "Opp "

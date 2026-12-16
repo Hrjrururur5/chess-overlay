@@ -23,9 +23,10 @@ class AccuracyGovernor {
 
     companion object {
         fun winProbPct(cp: Int): Double {
-            val clamped = cp.coerceIn(-2500, 2500).toDouble()
-            return 50.0 + 50.0 * (2.0 / (1.0 + exp(-0.00368208 * clamped)) - 1.0)
-        }
+        val cpCeiled = cp.coerceIn(-1000, 1000).toDouble()
+        val winChances = 2.0 / (1.0 + kotlin.math.exp(-0.00368208 * cpCeiled)) - 1.0
+        return 50.0 + 50.0 * winChances
+    }
 
         fun moveAccuracyPct(topCp: Int, chosenCp: Int): Double {
             val winDrop = (winProbPct(topCp) - winProbPct(chosenCp)).coerceAtLeast(0.0)
