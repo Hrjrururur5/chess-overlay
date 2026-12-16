@@ -136,37 +136,36 @@ class LiveMoveReviewer {
 
         val grade: MoveGrade = when {
             // 1. Book move in opening theory
-            isBookPosition && cplDrop <= 35 && stateAfter.moveHistory.size <= 10 -> MoveGrade.BOOK
+            isBookPosition && winDrop <= 5.0 && stateAfter.moveHistory.size <= 12 -> MoveGrade.BOOK
 
-            // 2. Brilliant (!!): strict genuine sacrifice verified by engine
-            isTrueSacrifice -> MoveGrade.BRILLIANT
+            // 2. Missing previous eval: never fake BEST
+            missingBefore -> MoveGrade.GOOD
 
-            // 3. Blunder (??)
-            cplDrop >= 220 || (winDrop >= 20.0 && cplDrop >= 120) || (myBefore >= 150 && myAfter <= -100) -> MoveGrade.BLUNDER
+            // 3. Brilliant (!!): genuine material sacrifice that keeps win% intact
+            isTrueSacrifice && winDrop <= 2.0 && winBefore < 90.0 && winAfter >= 48.0 -> MoveGrade.BRILLIANT
 
-            // 4. Miss (✗)
-            myBefore >= 240 && myAfter in -60..90 && cplDrop >= 170 -> MoveGrade.MISS
+            // 4. Miss (✗): had a winning advantage and let it slip back to roughly equal
+            winBefore >= 72.0 && winDrop >= 15.0 && winAfter in 38.0..68.0 -> MoveGrade.MISS
 
-            // 5. TRICKY (⚡): sets a razor-thin trap where opponent has only 1 safe reply (gap >= 210cp)
-            oppNarrownessCp >= 210 && cplDrop <= 130 && myAfter >= -190 && stateAfter.moveHistory.size >= 6 ->
-                MoveGrade.TRICKY
+            // 5. Blunder (??): Chesskit >20% expected-points loss (or throws winning game into loss)
+            winDrop >= 20.0 || (myBefore >= 150 && myAfter <= -120 && winDrop >= 15.0) -> MoveGrade.BLUNDER
 
-            // 6. Great (!): found the sole critical move in a non-trivial position
-            (isTopMove || cplDrop <= 16) && myPrevGapCp >= 200 && myBefore in -220..500 -> MoveGrade.GREAT
+            // 6. Great (!): only good move (large gap to 2nd-best move) in a non-decided position
+            (isTopMove || winDrop <= 1.2) && myPrevGapCp >= 160 && winBefore in 20.0..92.0 -> MoveGrade.GREAT
 
-            // 7. Best (★)
-            (isTopMove && cplDrop <= 25 && winDrop < 3.0) || cplDrop <= 15 -> MoveGrade.BEST
+            // 7. Best (★): top engine move or <= 0.5% win drop
+            (isTopMove && winDrop <= 1.5) || winDrop <= 0.5 || cplDrop <= 8 -> MoveGrade.BEST
 
-            // 8. Excellent
-            cplDrop <= 38 && winDrop <= 4.0 -> MoveGrade.EXCELLENT
+            // 8. Excellent: <= 2.5% expected-points loss
+            winDrop <= 2.5 -> MoveGrade.EXCELLENT
 
-            // 9. Good
-            cplDrop <= 75 && winDrop <= 7.5 -> MoveGrade.GOOD
+            // 9. Good: <= 5.0% expected-points loss
+            winDrop <= 5.0 -> MoveGrade.GOOD
 
-            // 10. Inaccuracy (?!)
-            cplDrop <= 130 && winDrop <= 12.5 -> MoveGrade.INACCURACY
+            // 10. Inaccuracy (?!): <= 10.0% expected-points loss
+            winDrop <= 10.0 -> MoveGrade.INACCURACY
 
-            // 11. Mistake (?)
+            // 11. Mistake (?): 10.0% - 20.0% expected-points loss
             else -> MoveGrade.MISTAKE
         }
 
