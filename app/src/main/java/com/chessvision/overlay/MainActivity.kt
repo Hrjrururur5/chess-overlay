@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
@@ -17,6 +18,7 @@ import android.view.Gravity
 import android.view.View
 import android.widget.Button
 import android.widget.EditText
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.TextView
@@ -26,8 +28,6 @@ import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.drawable.DrawableCompat
-import android.graphics.drawable.GradientDrawable
-import android.widget.ImageView
 import java.io.File
 import java.util.UUID
 
@@ -73,6 +73,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var botRosterContainer: LinearLayout
     private lateinit var btnBoardTheme: TextView
     private lateinit var btnSoundToggle: TextView
+    private lateinit var stickyPlayBar: LinearLayout
 
     private lateinit var tabHome: LinearLayout
     private lateinit var tabBots: LinearLayout
@@ -127,6 +128,7 @@ class MainActivity : AppCompatActivity() {
         tabPuzzles = findViewById(R.id.tabPuzzles)
         tabReview = findViewById(R.id.tabReview)
         tabOverlay = findViewById(R.id.tabOverlay)
+        stickyPlayBar = findViewById(R.id.stickyPlayBar)
 
         navViews = listOf(
             findViewById<TextView>(R.id.navHome) to tabHome,
@@ -231,8 +233,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun selectTab(target: LinearLayout) {
-        findViewById<LinearLayout>(R.id.stickyPlayBar)?.visibility =
-            if (target === tabHome) View.VISIBLE else View.GONE
+        stickyPlayBar.visibility = if (target === tabHome) View.VISIBLE else View.GONE
         for ((nav, tab) in navViews) {
             val active = (tab === target)
             val color = Color.parseColor(if (active) "#81B64C" else "#8B8987")
@@ -243,7 +244,6 @@ class MainActivity : AppCompatActivity() {
                 nav.setCompoundDrawablesWithIntrinsicBounds(null, d, null, null)
             }
         }
-    }
     }
 
     private fun refreshTopHeaderToggles() {
@@ -282,6 +282,32 @@ class MainActivity : AppCompatActivity() {
                 lp.bottomMargin = (8 * density).toInt()
                 layoutParams = lp
             }
+
+            val avatarBg = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = 10f * density
+                setColor(
+                    Color.parseColor(
+                        when {
+                            elo >= 2800 -> "#3B2F4A"
+                            elo >= 2500 -> "#243E26"
+                            elo >= 1900 -> "#25364A"
+                            else -> "#383531"
+                        }
+                    )
+                )
+            }
+            val avatar = ImageView(this).apply {
+                setImageResource(R.drawable.ic_bot)
+                background = avatarBg
+                val sz = (40 * density).toInt()
+                val pad = (8 * density).toInt()
+                setPadding(pad, pad, pad, pad)
+                layoutParams = LinearLayout.LayoutParams(sz, sz).apply {
+                    marginEnd = (10 * density).toInt()
+                }
+            }
+
             val textCol = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
@@ -302,11 +328,11 @@ class MainActivity : AppCompatActivity() {
 
             val playBtn = TextView(this).apply {
                 text = "Play"
-                setBackgroundResource(R.drawable.bg_cc_btn_green)
+                setBackgroundResource(R.drawable.bg_cc_btn_green_3d)
                 setTextColor(Color.WHITE)
                 textSize = 12f
                 setTypeface(typeface, Typeface.BOLD)
-                setPadding((16 * density).toInt(), (8 * density).toInt(), (16 * density).toInt(), (10 * density).toInt())
+                setPadding((16 * density).toInt(), (8 * density).toInt(), (16 * density).toInt(), (11 * density).toInt())
                 setOnClickListener {
                     val acc = AccuracyGovernor.defaultAccuracyForPersona(persona, elo)
                     val intent = Intent(this@MainActivity, BotPlayActivity::class.java).apply {
@@ -318,25 +344,6 @@ class MainActivity : AppCompatActivity() {
                     startActivity(intent)
                 }
             }
-            val avatarBg = GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = 10f * density
-                setColor(Color.parseColor(when {
-                    elo >= 2800 -> "#3B2F4A"
-                    elo >= 2500 -> "#243E26"
-                    elo >= 1900 -> "#25364A"
-                    else -> "#383531"
-                }))
-            }
-            val avatar = ImageView(this).apply {
-                setImageResource(R.drawable.ic_bot)
-                background = avatarBg
-                val sz = (40 * density).toInt()
-                val pad = (8 * density).toInt()
-                setPadding(pad, pad, pad, pad)
-                layoutParams = LinearLayout.LayoutParams(sz, sz).apply { marginEnd = (10 * density).toInt() }
-            }
-            playBtn.setBackgroundResource(R.drawable.bg_cc_btn_green_3d)
             card.addView(avatar)
             card.addView(textCol)
             card.addView(playBtn)
@@ -569,17 +576,16 @@ class MainActivity : AppCompatActivity() {
 
         tvHomePuzzleElo.text = puzzleElo.toString()
         tvHomeSavedGames.text = games.size.toString()
-        tvTabPuzzleSummary.text = "Rating: $puzzleElo  •  Solved: $solved  •  Rush Best: $rushBest"
+        tvTabPuzzleSummary.text = "Rating: $puzzleElo • Solved: $solved • Rush Best: $rushBest"
         tvVaultCount.text = if (games.size == 1) "1 game" else "${games.size} games"
 
-        // Highlight latest unreviewed game right on Home (exit-proof!)
         val latestUnreviewed = GameVault.getLatestUnreviewed(this)
         if (latestUnreviewed != null) {
             homeUnreviewedCard.visibility = View.VISIBLE
             tvHomeUnreviewedTitle.text = "${latestUnreviewed.openingName.ifBlank { "Recent Match" }} (${latestUnreviewed.movesUci.size} plies)"
             val accPart = if (latestUnreviewed.avgAccuracy > 0) "~${latestUnreviewed.avgAccuracy}% acc" else latestUnreviewed.endReason
-            val gradePart = latestUnreviewed.formatGradeSummary().takeIf { it.isNotBlank() }?.let { "  •  $it" } ?: ""
-            tvHomeUnreviewedSub.text = "${latestUnreviewed.formattedDate()}  •  ${latestUnreviewed.persona}  •  $accPart$gradePart"
+            val gradePart = latestUnreviewed.formatGradeSummary().takeIf { it.isNotBlank() }?.let { " • $it" } ?: ""
+            tvHomeUnreviewedSub.text = "${latestUnreviewed.formattedDate()} • ${latestUnreviewed.persona} • $accPart$gradePart"
             btnHomeReviewNow.setOnClickListener {
                 startActivity(
                     Intent(this, AnalysisActivity::class.java)
@@ -633,7 +639,9 @@ class MainActivity : AppCompatActivity() {
             val iconView = ImageView(this).apply {
                 setImageResource(R.drawable.ic_bot)
                 val sz = (28 * density).toInt()
-                layoutParams = LinearLayout.LayoutParams(sz, sz).apply { marginEnd = (10 * density).toInt() }
+                layoutParams = LinearLayout.LayoutParams(sz, sz).apply {
+                    marginEnd = (10 * density).toInt()
+                }
             }
 
             val midCol = LinearLayout(this).apply {
@@ -660,7 +668,9 @@ class MainActivity : AppCompatActivity() {
             val starIcon = ImageView(this).apply {
                 setImageResource(R.drawable.ic_star_review)
                 val sz = (22 * density).toInt()
-                layoutParams = LinearLayout.LayoutParams(sz, sz).apply { marginEnd = (8 * density).toInt() }
+                layoutParams = LinearLayout.LayoutParams(sz, sz).apply {
+                    marginEnd = (8 * density).toInt()
+                }
             }
 
             val accTv = TextView(this).apply {
@@ -706,7 +716,7 @@ class MainActivity : AppCompatActivity() {
         okText: String,
         failText: String
     ) {
-        view.text = if (ok) "●  $label — $okText" else "○  $label — $failText"
+        view.text = if (ok) "● $label — $okText" else "○ $label — $failText"
         view.setTextColor(Color.parseColor(if (ok) "#81B64C" else "#EF4444"))
     }
 }
