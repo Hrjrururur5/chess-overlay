@@ -1375,8 +1375,13 @@ class ChessOverlayService : Service() {
 
                             var oppReview: LiveMoveReview? = null
                             if (result != null && curState != null) {
-                                val nowWhiteCp = result.topWhiteCp(mySide)
-                                val nowSecWhiteCp = result.secondWhiteCp(mySide)
+                                val evalSource = if (result.isBookMove || stockfish.persona != PlayerPersona.MAX) {
+                                    stockfish.analyzeObjective(pos.uciPositionCmd, pos.fen, 220L) ?: result
+                                } else {
+                                    result
+                                }
+                                val nowWhiteCp = evalSource.topWhiteCp(mySide)
+                                val nowSecWhiteCp = evalSource.secondWhiteCp(mySide)
                                 recordEvalAtPly(curState.moveHistory.size, nowWhiteCp)
 
                                 // Live Game Review of OPPONENT'S move (spots Opp Blunder ??, Tricky ⚡, Brilliant !!, etc.)
@@ -1394,7 +1399,7 @@ class ChessOverlayService : Service() {
                                         prevSecondWhiteCp = lastEnemySecondWhiteCp,
                                         afterBestWhiteCp = nowWhiteCp,
                                         afterSecondWhiteCp = nowSecWhiteCp,
-                                        pvAfterMove = result.pvMoves,
+                                        pvAfterMove = evalSource.pvMoves,
                                         isBookPosition = false
                                     )
                                     recordGradeAtPly(curState.moveHistory.size - 1, oppReview.grade)

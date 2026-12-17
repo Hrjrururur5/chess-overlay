@@ -206,6 +206,26 @@ class StockfishEngine(private val context: Context) {
         }
     }
 
+    suspend fun analyzeObjectiveDepth(
+        positionCmd: String,
+        fen: String,
+        targetDepth: Int = 16,
+        maxTimeMs: Long = 6000L,
+        onProgress: ((EngineResult) -> Unit)? = null
+    ): EngineResult? = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            if (process?.isAlive != true && !startUnlocked()) return@withLock null
+            runSearchUnlocked(
+                positionCmd = positionCmd,
+                fen = fen,
+                moveTimeMs = maxTimeMs,
+                forceObjective = true,
+                onProgress = onProgress,
+                targetDepth = targetDepth
+            )
+        }
+    }
+
     private fun syncDynamicOptionsUnlocked(forceObjective: Boolean): DynamicHumanParams {
         val params = if (forceObjective) {
             DynamicHumanParams("Off", 100, 0, 0, 0, 0)
