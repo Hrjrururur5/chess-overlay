@@ -244,7 +244,8 @@ class StockfishEngine(private val context: Context) {
         fen: String,
         moveTimeMs: Long,
         forceObjective: Boolean,
-        onProgress: ((EngineResult) -> Unit)?
+        onProgress: ((EngineResult) -> Unit)?,
+        targetDepth: Int? = null
     ): EngineResult? {
         return try {
             // If a prior search didn't finish cleanly with bestmove, restart engine so no stale
@@ -263,7 +264,7 @@ class StockfishEngine(private val context: Context) {
 
             val effectiveTimeMs = if (forceObjective) moveTimeMs.coerceAtLeast(100L) else moveTimeMs.coerceAtLeast(350L)
             sendCommand(if (positionCmd.startsWith("position ")) positionCmd else "position fen $fen")
-            sendCommand("go movetime $effectiveTimeMs")
+            sendCommand(if (targetDepth != null && targetDepth > 0) "go depth $targetDepth" else "go movetime $effectiveTimeMs")
             searchInFlight = true
 
             val pvMap = LinkedHashMap<Int, CandidateMove>()

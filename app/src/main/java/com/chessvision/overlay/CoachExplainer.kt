@@ -272,6 +272,7 @@ object CoachExplainer {
             for (i in movesUci.indices) {
                 val stB = states.getOrNull(i) ?: continue
                 if ((stB.sideToMove == 'w') != isWhite) continue
+                if (moveGrades.getOrNull(i) == MoveGrade.BOOK.name) continue
                 val cpB = evalsWhiteCp.getOrNull(i) ?: continue
                 val cpA = evalsWhiteCp.getOrNull(i + 1) ?: continue
                 val sign = if (isWhite) 1 else -1
@@ -291,6 +292,7 @@ object CoachExplainer {
             for (i in movesUci.indices) {
                 val stB = states.getOrNull(i) ?: continue
                 if ((stB.sideToMove == 'w') != isWhite) continue
+                if (moveGrades.getOrNull(i) == MoveGrade.BOOK.name) continue
                 val prevCp = (evalsWhiteCp.getOrNull(i) ?: continue).coerceIn(-1000, 1000)
                 val cp = (evalsWhiteCp.getOrNull(i + 1) ?: continue).coerceIn(-1000, 1000)
                 val loss = if (isWhite) {

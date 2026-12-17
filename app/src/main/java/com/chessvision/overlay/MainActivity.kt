@@ -25,6 +25,9 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.core.graphics.drawable.DrawableCompat
+import android.graphics.drawable.GradientDrawable
+import android.widget.ImageView
 import java.io.File
 import java.util.UUID
 
@@ -165,6 +168,7 @@ class MainActivity : AppCompatActivity() {
         findViewById<TextView>(R.id.btnHomePuzzles).setOnClickListener { selectTab(tabPuzzles) }
         findViewById<TextView>(R.id.btnHomeImportPgn).setOnClickListener { showImportPgnDialog() }
         findViewById<TextView>(R.id.btnHomeQuickOverlay).setOnClickListener { launchOverlayFlow() }
+        findViewById<TextView>(R.id.btnStickyPlay).setOnClickListener { selectTab(tabBots) }
 
         // Bots tab views
         botRosterContainer = findViewById(R.id.botRosterContainer)
@@ -227,11 +231,19 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun selectTab(target: LinearLayout) {
+        findViewById<LinearLayout>(R.id.stickyPlayBar)?.visibility =
+            if (target === tabHome) View.VISIBLE else View.GONE
         for ((nav, tab) in navViews) {
             val active = (tab === target)
+            val color = Color.parseColor(if (active) "#81B64C" else "#8B8987")
             tab.visibility = if (active) View.VISIBLE else View.GONE
-            nav.setTextColor(Color.parseColor(if (active) "#81B64C" else "#8B8987"))
+            nav.setTextColor(color)
+            nav.compoundDrawables.getOrNull(1)?.mutate()?.let { d ->
+                DrawableCompat.setTint(d, color)
+                nav.setCompoundDrawablesWithIntrinsicBounds(null, d, null, null)
+            }
         }
+    }
     }
 
     private fun refreshTopHeaderToggles() {
@@ -260,7 +272,7 @@ class MainActivity : AppCompatActivity() {
             val card = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                setBackgroundResource(R.drawable.bg_cc_card)
+                setBackgroundResource(R.drawable.bg_cc_card_dark)
                 val p = (12 * density).toInt()
                 setPadding(p, p, p, p)
                 val lp = LinearLayout.LayoutParams(
@@ -306,6 +318,26 @@ class MainActivity : AppCompatActivity() {
                     startActivity(intent)
                 }
             }
+            val avatarBg = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = 10f * density
+                setColor(Color.parseColor(when {
+                    elo >= 2800 -> "#3B2F4A"
+                    elo >= 2500 -> "#243E26"
+                    elo >= 1900 -> "#25364A"
+                    else -> "#383531"
+                }))
+            }
+            val avatar = ImageView(this).apply {
+                setImageResource(R.drawable.ic_bot)
+                background = avatarBg
+                val sz = (40 * density).toInt()
+                val pad = (8 * density).toInt()
+                setPadding(pad, pad, pad, pad)
+                layoutParams = LinearLayout.LayoutParams(sz, sz).apply { marginEnd = (10 * density).toInt() }
+            }
+            playBtn.setBackgroundResource(R.drawable.bg_cc_btn_green_3d)
+            card.addView(avatar)
             card.addView(textCol)
             card.addView(playBtn)
             botRosterContainer.addView(card)
@@ -578,16 +610,17 @@ class MainActivity : AppCompatActivity() {
         val density = resources.displayMetrics.density
         for (g in games) {
             val row = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
                 setBackgroundResource(R.drawable.bg_cc_chip)
-                val padH = (12 * density).toInt()
+                val padH = (10 * density).toInt()
                 val padV = (9 * density).toInt()
                 setPadding(padH, padV, padH, padV)
                 val lp = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
                 )
-                lp.bottomMargin = (7 * density).toInt()
+                lp.bottomMargin = (6 * density).toInt()
                 layoutParams = lp
                 setOnClickListener {
                     startActivity(
@@ -597,27 +630,52 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
+            val iconView = ImageView(this).apply {
+                setImageResource(R.drawable.ic_bot)
+                val sz = (28 * density).toInt()
+                layoutParams = LinearLayout.LayoutParams(sz, sz).apply { marginEnd = (10 * density).toInt() }
+            }
+
+            val midCol = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            }
+
             val topLine = TextView(this).apply {
-                val sideStr = if (g.whiteOnBottom) "White" else "Black"
-                val reviewTag = if (g.needsReview) "★ REVIEW  •  " else ""
-                text = "$reviewTag${g.openingName.ifBlank { "Match" }}  •  $sideStr  •  ${g.movesUci.size} plies"
-                setTextColor(Color.parseColor(if (g.needsReview) "#81B64C" else "#FFFFFF"))
+                text = g.openingName.ifBlank { "Match" }
+                setTextColor(Color.WHITE)
                 textSize = 13f
                 setTypeface(typeface, Typeface.BOLD)
             }
 
             val subLine = TextView(this).apply {
-                val accStr = if (g.avgAccuracy > 0) "${g.avgAccuracy}% acc" else g.endReason
-                val gradeStr = g.formatGradeSummary().takeIf { it.isNotBlank() }?.let { "  •  $it" } ?: ""
-                val mistakeStr = if (g.mistakes.isNotEmpty()) "  •  ${g.mistakes.size} retry" else ""
-                text = "${g.formattedDate()}  •  ${g.persona}  •  $accStr$gradeStr$mistakeStr"
-                setTextColor(Color.parseColor("#C3C1BE"))
+                val sideStr = if (g.whiteOnBottom) "White" else "Black"
+                text = "${g.persona} • $sideStr • ${g.movesUci.size} plies"
+                setTextColor(Color.parseColor("#ABA9A6"))
                 textSize = 11f
-                setPadding(0, (2 * density).toInt(), 0, 0)
+            }
+            midCol.addView(topLine)
+            midCol.addView(subLine)
+
+            val starIcon = ImageView(this).apply {
+                setImageResource(R.drawable.ic_star_review)
+                val sz = (22 * density).toInt()
+                layoutParams = LinearLayout.LayoutParams(sz, sz).apply { marginEnd = (8 * density).toInt() }
             }
 
-            row.addView(topLine)
-            row.addView(subLine)
+            val accTv = TextView(this).apply {
+                text = if (g.avgAccuracy > 0) "${g.avgAccuracy}%" else "--"
+                setTextColor(Color.parseColor(if (g.avgAccuracy >= 80) "#81B64C" else "#FFFFFF"))
+                textSize = 13f
+                setTypeface(typeface, Typeface.BOLD)
+                gravity = Gravity.END
+                minWidth = (38 * density).toInt()
+            }
+
+            row.addView(iconView)
+            row.addView(midCol)
+            row.addView(starIcon)
+            row.addView(accTv)
             container.addView(row)
         }
     }

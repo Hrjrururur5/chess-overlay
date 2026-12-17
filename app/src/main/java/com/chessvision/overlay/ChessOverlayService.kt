@@ -1382,7 +1382,7 @@ class ChessOverlayService : Service() {
                                 // Live Game Review of OPPONENT'S move (spots Opp Blunder ??, Tricky ⚡, Brilliant !!, etc.)
                                 val prevEnemySt = lastEnemyTurnState
                                 val oppMoveUci = pos.lastMoves.lastOrNull()
-                                if (prevEnemySt != null && oppMoveUci != null && !result.isBookMove) {
+                                if (prevEnemySt != null && oppMoveUci != null) {
                                     oppReview = liveReviewer.classifyMove(
                                         stateBefore = prevEnemySt,
                                         stateAfter = curState,
@@ -1401,7 +1401,7 @@ class ChessOverlayService : Service() {
                                 }
 
                                 lastMyTurnState = curState
-                                lastMyTurnBestUci = result.topEngineMove
+                                lastMyTurnBestUci = evalSource.topEngineMove
                                 lastMyTurnWhiteCp = nowWhiteCp
                                 lastMyTurnSecondWhiteCp = nowSecWhiteCp
                                 lastMyTurnWasBook = result.isBookMove

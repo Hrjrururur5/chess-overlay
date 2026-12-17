@@ -66,6 +66,7 @@ class AnalysisActivity : AppCompatActivity() {
     private var plyBestUcis = HashMap<Int, String>()
     private var currentPly: Int = 0
     private var reviewMoveTimeMs: Long = 300L
+    private var reviewDepth: Int = 16
 
     // Mistake Retry state
     private var trainerActive = false
@@ -146,6 +147,7 @@ class AnalysisActivity : AppCompatActivity() {
         val chipDeep = findViewById<TextView>(R.id.chipDepthDeep)
         fun selectDepth(ms: Long, active: TextView) {
             reviewMoveTimeMs = ms
+            reviewDepth = when { ms <= 180L -> 12; ms >= 500L -> 20; else -> 16 }
             for (tv in listOf(chipFast, chipStd, chipDeep)) {
                 val on = tv === active
                 tv.setBackgroundResource(if (on) R.drawable.bg_cc_chip_active else R.drawable.bg_cc_chip)
@@ -598,7 +600,7 @@ class AnalysisActivity : AppCompatActivity() {
                 if (!isActive) break
                 tvReviewStatus.text = "Move ${i + 1}/$totalPlies"
                 val st = states[i]
-                val res = stockfish.analyzeObjective(st.toUciPositionCommand(), st.toFen(), reviewMoveTimeMs)
+                val res = stockfish.analyzeObjectiveDepth(st.toUciPositionCommand(), st.toFen(), reviewDepth)
                 if (res != null) {
                     topCps[i] = res.topWhiteCp(st.sideToMove)
                     secCps[i] = res.secondWhiteCp(st.sideToMove)
@@ -645,7 +647,7 @@ class AnalysisActivity : AppCompatActivity() {
                 newGrades.add(rev.grade.name)
                 plyExplanations[plyIdx] = rev.detail
 
-                if (isMine && topCps[plyIdx] != null) {
+                if (isMine && topCps[plyIdx] != null && rev.grade != MoveGrade.BOOK) {
                     val sign = if (moverSide == 'w') 1 else -1
                     val bCp = topCps[plyIdx]!! * sign
                     val aCp = afterCp * sign
